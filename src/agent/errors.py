@@ -1,0 +1,42 @@
+"""Quarantine codes and custom exception types for Renewal Auditor."""
+
+from typing import Tuple
+
+QUARANTINE_CODES: Tuple[str, ...] = (
+    "UNSUPPORTED_FILE_TYPE",
+    "FILE_TYPE_MISMATCH",
+    "FILE_TOO_LARGE",
+    "EMPTY_DOCUMENT",
+    "PATH_OUTSIDE_INBOX",
+    "SUSPECTED_INJECTION",
+    "PAYEE_MISMATCH",
+    "MISSING_FIELDS",
+    "INVALID_FIELDS",
+    "PRICE_MISMATCH",
+)
+
+
+class Quarantine(Exception):
+    """Raised when a renewal notice violates structural or safety invariants."""
+
+    def __init__(self, code: str, message: str) -> None:
+        if code not in QUARANTINE_CODES:
+            raise ValueError(f"Unknown quarantine code: {code}")
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+
+class DataError(Exception):
+    """Raised when an essential data file (catalog/history) is missing or unreadable."""
+    pass
+
+
+class IllegalTransition(Exception):
+    """Raised when an unauthorized state transition is attempted."""
+    pass
+
+
+class LLMOutputError(Exception):
+    """Raised when model output fails validation or structure constraints."""
+    pass

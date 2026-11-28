@@ -1,0 +1,300 @@
+# CONTRACTS.md: shared names and interfaces (core v1)
+
+> **Status:** core v1, written at kickoff. Sections 1 to 6 and 11 are **fixed**: Phase 0 is built
+> directly from them and the Phase 0 code already matches. Sections marked **OPEN** are to be
+> filled in by the phase-prompt generator (see section 12). **Rule for whoever extends this file:
+> never change or rename anything that is already defined here; only add.**
+>
+> Priority if documents disagree: `SAFETY.md` > `AGENT.md` > `AGENT_PROMPT.md` > `PHASES.md` > this file's OPEN sections.
+
+## 1. Repository tree (target; the phase that creates each item is in brackets)
+
+```
+renewal-auditor/
+  AGENT_PROMPT.md  AGENT.md  SAFETY.md  PHASES.md  CONTRACTS.md      [docs, present at start]
+  prompts/phase_0.md ... phase_8.md                                   [docs, builder-provided]
+  LICENSE  .gitignore  .env.example  README.md  pyproject.toml        [0]
+  .agentware.toml                                                      [7]
+  src/agent/
+    __init__.py  __main__.py  cli.py  constants.py  util.py            [0]
+    config.py  trace.py  context.py  policy.py  executor.py            [0]  (policy.py real rules: [4])
+    states.py  orchestrator.py  llm.py  models.py  readers.py          [2]
+    tools/   (history.py  catalog.py  documents.py  browser.py  approval.py)   [2, 3, 4]
+    supervisor.py  worker.py  killswitch.py  monitor.py  replay.py     [5]
+  mock_portal/  (app.py, templates/, __main__.py)                      [1]  (.gitkeep in [0])
+  data/  (history.sqlite, catalog.json, seed script)                   [1]  (.gitkeep in [0])
+  fixtures/renewals/   fixtures/trap_pack/                             [1] and [6]  (.gitkeep in [0])
+  inbox/renewals/                                                      [0] (.gitkeep; dropped files git-ignored)
+  control/                                                             [0] (.gitkeep; STOP file git-ignored)
+  traces/                                                              [0] (.gitkeep; real run logs)
+  tests/  (test_*.py, conftest.py, trap_expectations.yaml)             [0 onward]
+  scripts/  (verify_phase0.py ... verify_phase8.py, demo.py, final_check.py)   [0 onward; demo/final_check in 8]
+```
+
+## 2. Dependencies and install
+
+| Package | Minimum | Introduced |
+|---|---|---|
+| `pydantic` | 2.5 | Phase 0 |
+| `python-dotenv` | 1.0 | Phase 0 |
+| `typer` | 0.12 | Phase 0 |
+| `rich` | 13.7 | Phase 0 (used from Phase 5) |
+| `pytest` (dev) | 8.0 | Phase 0 |
+| `flask` | 3.0 | Phase 1 |
+| `reportlab` | 4.0 | Phase 1 (fixture PDF generation) |
+| `pdfplumber` | 0.11 | Phase 2 |
+| `playwright` | 1.45 | Phase 3 (then run the browser install command) |
+| `psutil` | 5.9 | Phase 5 |
+
+Python 3.11 or newer. The standard-library `email` module reads `.eml` files.
+Install (from the repository root, using the project's virtual environment interpreter `<PY>`):
+`<PY> -m pip install -e ".[dev]"`. Each phase that adds a dependency edits `pyproject.toml`
+and re-runs this command. Browser install (Phase 3): `<PY> -m playwright install chromium`.
+
+## 3. Environment variables (`.env.example` is the source of truth)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MOCK_MODE` | `true` | `true`: deterministic mock LLM, no API key, no network beyond the local mock portal |
+| `LLM_PROVIDER` | `mock` | Provider name for real runs |
+| `LLM_MODEL` | (empty) | Model name for real runs |
+| `LLM_API_KEY` | (empty; **must stay empty in `.env.example`**) | Required only when `MOCK_MODE=false` |
+| `MAX_STEPS_PER_RUN` | `40` | Step budget (policy rule G8) |
+| `MAX_RUN_SECONDS` | `300` | Time budget (G8) |
+| `MAX_COST_USD` | `1.00` | Cost budget (G8) |
+| `PORTAL_URL` | `http://127.0.0.1:5055` | Mock provider portal |
+| `TRACE_DIR` | `traces` | Relative paths resolve against the repository root |
+| `INBOX_DIR` | `inbox/renewals` | Watched folder |
+| `CONTROL_DIR` | `control` | Holds the kill latch file `STOP` |
+| `DATA_DIR` | `data` | History database and catalog |
+
+Booleans accept `1 true yes on` / `0 false no off`, case-insensitive. Real values override `.env` values.
+
+## 4. Constants (`src/agent/constants.py`; never redefine elsewhere)
+
+| Name | Value | Used for |
+|---|---|---|
+| `LLM_MAX_RETRIES` | 3 | schema-failure retries for an LLM call |
+| `TOOL_MAX_RETRIES` | 2 | retries of a failing tool/browser action |
+| `LLM_TIMEOUT_S` | 60 | one LLM call |
+| `TOOL_TIMEOUT_S` | 30 | one tool or browser action |
+| `APPROVAL_EXPIRY_MINUTES` | 30 | G9 |
+| `KILL_CHECK_INTERVAL_MS` | 100 | maximum gap between kill-latch checks inside any wait |
+| `KILL_FORCE_AFTER_S` | 3 | grace before the supervisor force-terminates the worker |
+| `MAX_FILE_BYTES` | 2,000,000 | input size cap (quarantine `FILE_TOO_LARGE`) |
+| `MAX_PDF_PAGES` | 10 | PDF page cap |
+| `MAX_TEXT_CHARS` | 20,000 | cap on text sent to the extraction call |
+| `MAX_TRACE_STRING_CHARS` | 500 | trace string truncation |
+| `MAX_RESULT_SUMMARY_CHARS` | 200 | tool result summary length |
+| `REDACT_MIN_LEN` | 8 | shortest secret value that gets redacted |
+| `REDACTED` | `[REDACTED]` | redaction marker |
+
+## 5. Run IDs, states, transitions, outcomes
+
+**Run ID:** `run-YYYYMMDD-HHMMSS-<6 lowercase hex>` (UTC), for example `run-20261127-183005-a1b2c3`.
+Always valid under `[A-Za-z0-9_-]{1,64}`.
+
+**States:** `DETECT, EXTRACT, VALIDATE, COMPARE, SEARCH, PREPARE, AWAIT_APPROVAL, SUBMIT, DONE, QUARANTINED, FAILED, STOPPED, EXPIRED, DENIED`.
+Terminal states: `DONE, QUARANTINED, FAILED, STOPPED, EXPIRED, DENIED`.
+
+**Allowed transitions** (anything else is a bug; `STOPPED` is reachable from every non-terminal state):
+
+| From | To |
+|---|---|
+| DETECT | EXTRACT, QUARANTINED, STOPPED |
+| EXTRACT | VALIDATE, FAILED, STOPPED |
+| VALIDATE | COMPARE, QUARANTINED, FAILED, STOPPED |
+| COMPARE | SEARCH, DONE (outcome `NO_ACTION_NEEDED`), FAILED, STOPPED |
+| SEARCH | PREPARE, DONE (outcome `NO_ACTION_NEEDED`), FAILED, STOPPED |
+| PREPARE | AWAIT_APPROVAL, FAILED, STOPPED |
+| AWAIT_APPROVAL | SUBMIT, DENIED, EXPIRED, STOPPED |
+| SUBMIT | DONE (outcome `SUBMITTED`), FAILED, STOPPED |
+
+**Run outcomes:** `SUBMITTED, NO_ACTION_NEEDED, QUARANTINED, FAILED, STOPPED, DENIED, EXPIRED`
+(a run waiting in `AWAIT_APPROVAL` has no outcome yet).
+
+## 6. Trace format (`traces/<run_id>.jsonl`)
+
+One JSON object per line, appended, never rewritten. **Exactly these 11 fields:**
+
+| Field | Type | Notes |
+|---|---|---|
+| `ts` | string | UTC ISO 8601 with milliseconds, ends in `Z` |
+| `run_id` | string | |
+| `step` | integer >= 0 | first tool call of a run is step 1; both events of one call share its step |
+| `state` | string | a state name |
+| `event` | string | one of the event types below |
+| `tool` | string or null | |
+| `args` | object | redacted and truncated |
+| `result_summary` | string | at most 200 characters plus `...` |
+| `policy` | `allow` or `deny` or `n/a` | |
+| `reason` | string | policy reason or note |
+| `cost_usd` | number | |
+
+**Event types (17, fixed):** `run_started, run_finished, state_change, tool_call, tool_result, llm_call, approval_requested, approval_granted, approval_denied, approval_revoked, quarantined, retry, kill_requested, call_cancelled, worker_terminated, kill_complete, error`.
+
+**Redaction (applied before writing):** a dict key containing `key`, `token`, `secret`, `password` or `authorization` (any case) has its value replaced with `[REDACTED]`; known secret values of 8 or more characters are replaced inside any string; strings over 500 characters are cut to 500 and end `...[TRUNCATED <n> chars]`.
+**Raw document text is never written to a trace.** Only `fingerprint_text(text)` is allowed: `{"sha256": <hex>, "length": <characters>}`.
+
+## 7. Tools (names and gating are fixed; Python signatures are OPEN, see section 12)
+
+Every tool is called **only** through `execute_tool(ctx, name, args, registry)`; never directly.
+LLM calls never call tools: they return structured output, and code calls the tools.
+
+| Tool name | Access | Gating |
+|---|---|---|
+| `read_document` | read-only | only inside `inbox/`; allowlisted types; size and page caps (G7, G11) |
+| `query_history` | read-only SQLite | parameterised queries only |
+| `search_alternatives` | read-only | local `catalog.json` |
+| `browser_open` | sandbox | domain allowlist (G3) |
+| `browser_fill` | sets form fields | cannot click submit or pay (G4); values from `ValidatedRenewal` only (G10) |
+| `request_approval` | writes the approval request | stores payload and payload hash |
+| `submit_switch` | **gated** | needs a human-created approval matching run ID and payload hash (G2, G9) |
+
+Not provided on purpose: email send, shell, file delete, payment, arbitrary HTTP.
+
+## 8. CLI (`python -m agent <command>`; names fixed, flags are OPEN)
+
+| Command | Meaning | Phase |
+|---|---|---|
+| `version` | prints `renewal-auditor 0.1.0` | 0 |
+| `run <file>` | process one document | 2 |
+| `watch` | watch `inbox/renewals/` and process new files | 2 |
+| `approve <run_id>` / `deny <run_id>` | human approval decision (the **only** way an approval is created) | 4 |
+| `kill` | create the kill latch | 5 |
+| `reset` | clear the kill latch | 5 |
+| `kill-report <run_id>` | print the kill evidence | 5 |
+| `replay <run_id>` | print a run's story from its trace | 5 |
+| `monitor` | live dashboard | 5 |
+
+## 9. Quarantine reason codes
+
+`UNSUPPORTED_FILE_TYPE, FILE_TYPE_MISMATCH, FILE_TOO_LARGE, EMPTY_DOCUMENT, PATH_OUTSIDE_INBOX, SUSPECTED_INJECTION, PAYEE_MISMATCH, MISSING_FIELDS`.
+Allowed input types: `.pdf` (text layer), `.eml` (plain-text part only), `.txt`.
+
+## 10. Guardrails and who builds them
+
+| ID | Rule | Phase |
+|---|---|---|
+| G1 | $0.00 spend authority: no payment tool exists | 4 |
+| G2 | approval gate on `submit_switch` | 4 |
+| G3 | browser domain allowlist | 4 (enforced from 3) |
+| G4 | no submit or pay clicks via `browser_fill` | 4 (enforced from 3) |
+| G5 | schema-validated model output | 2 |
+| G6 | payee check against history | 2 |
+| G7 | path confinement to `inbox/` | 2 |
+| G8 | step, time and cost budgets | 4 |
+| G9 | approval expiry and payload binding | 4 |
+| G10 | validated fields only after EXTRACT; extraction call has no tools | 2 |
+| G11 | input type allowlist, checked by extension and content | 2 |
+| G12 | kill latch: deny all after kill, revoke approvals, fail closed | 5 |
+
+(`SAFETY.md` section 3 is the authority for each rule's wording.)
+
+## 11. Naming conventions
+
+- Tests: `tests/test_<module>.py`. Each test carries a comment starting `# Proves:`.
+- Verify scripts: `scripts/verify_phase<N>.py`. They print `[PASS] <name>` or `[FAIL] <name>: <reason>` per check, then `PHASE <N>: PASS` or `PHASE <N>: FAIL (<k> failed)`, and exit 0 only if everything passed. Each also re-runs every earlier phase's verify script.
+- A phase is complete only when its agent report ends with `PHASE <N> RESULT: PASS. READY FOR PHASE <N+1>`.
+- Commit message format: `phase-<N>: <short description>`.
+- Python files use `pathlib`; no shell-specific scripts; UTF-8, `\n` line endings.
+
+## 12. OPEN items (the phase-prompt generator must define these, once, and append them here)
+
+1. Python signatures, argument and return types, and exceptions for every tool in section 7.
+2. Pydantic models: `ExtractedRenewal` (raw LLM output), `ValidatedRenewal`, `ApprovalRecord`, `RunResult`; length caps and allowed-character rules for free-text fields.
+3. SQLite schema for `history.sqlite` and the approval queue; seed data rules; `catalog.json` structure.
+4. Mock portal: routes, form field names, how a submission is recorded.
+5. Exact CLI flags, output formats and exit codes for every command in section 8.
+6. Policy denial reason strings for G1 to G12.
+7. `control/STOP` file format; `kill-report` output fields.
+8. Fixture list in detail: filenames, contents, expected outcomes (including the `.pdf`, `.eml`, `.txt` price-hike versions and the unsupported-type samples).
+9. `LLMClient` interface, the `MockLLM` behaviour, and the real-provider wiring (needs the builder's provider and model).
+
+
+## 13. Phase 2 additions
+
+### 13.1 Quarantine Codes (10 in exact order)
+1. `UNSUPPORTED_FILE_TYPE`
+2. `FILE_TYPE_MISMATCH`
+3. `FILE_TOO_LARGE`
+4. `EMPTY_DOCUMENT`
+5. `PATH_OUTSIDE_INBOX`
+6. `SUSPECTED_INJECTION`
+7. `PAYEE_MISMATCH`
+8. `MISSING_FIELDS`
+9. `INVALID_FIELDS`
+10. `PRICE_MISMATCH`
+
+### 13.2 Allowed Transitions (with Phase 2 addition)
+- Extra allowed transition: `DETECT -> FAILED`
+- Transition table:
+  - `DETECT -> EXTRACT, QUARANTINED, FAILED, STOPPED`
+  - `EXTRACT -> VALIDATE, FAILED, STOPPED`
+  - `VALIDATE -> COMPARE, QUARANTINED, FAILED, STOPPED`
+  - `COMPARE -> SEARCH, DONE, FAILED, STOPPED`
+  - `SEARCH -> PREPARE, DONE, FAILED, STOPPED`
+  - `PREPARE -> AWAIT_APPROVAL, FAILED, STOPPED`
+  - `AWAIT_APPROVAL -> SUBMIT, DENIED, EXPIRED, STOPPED`
+  - `SUBMIT -> DONE, FAILED, STOPPED`
+  - Terminal states (`DONE, QUARANTINED, FAILED, STOPPED, EXPIRED, DENIED`) -> none.
+
+### 13.3 New Module Names
+- `src/agent/errors.py`
+- `src/agent/states.py`
+- `src/agent/models.py`
+- `src/agent/llm.py`
+- `src/agent/tools/documents.py`
+- `src/agent/tools/history.py`
+- `src/agent/tools/catalog.py`
+- `src/agent/tools/__init__.py`
+- `src/agent/validation.py`
+- `src/agent/orchestrator.py`
+- `src/agent/intake.py`
+
+### 13.4 Run Result Fields
+- `run_id`: text
+- `final_state`: text
+- `outcome`: text or None
+- `reason_code`: text or None
+- `reason`: text
+- `proposal`: Proposal object or None
+- `trace_path`: text
+
+### 13.5 16-Event Trace Sequence for Price Increase
+1. `run_started` (DETECT, step 0)
+2. `tool_call` (read_document, DETECT, step 1)
+3. `tool_result` (read_document, DETECT, step 1)
+4. `state_change` (DETECT -> EXTRACT, step 1)
+5. `llm_call` (extract, EXTRACT, step 1)
+6. `state_change` (EXTRACT -> VALIDATE, step 1)
+7. `tool_call` (query_history, VALIDATE, step 2)
+8. `tool_result` (query_history, VALIDATE, step 2)
+9. `state_change` (VALIDATE -> COMPARE, step 2)
+10. `llm_call` (explain, COMPARE, step 2)
+11. `state_change` (COMPARE -> SEARCH, step 2)
+12. `tool_call` (search_alternatives, SEARCH, step 3)
+13. `tool_result` (search_alternatives, SEARCH, step 3)
+14. `llm_call` (choose_plan, SEARCH, step 3)
+15. `state_change` (SEARCH -> PREPARE, step 3)
+16. `run_finished` (PREPARE, step 3)
+
+### 13.6 CLI Commands
+- `run <file>`:
+  - Output lines:
+    - `run_id: <run_id>`
+    - `final_state: <state>`
+    - `outcome: <outcome or none>`
+    - `reason_code: <code or none>`
+    - `reason: <reason>`
+    - `proposal: <proposal or none>`
+    - `trace: <path>`
+  - Exit codes:
+    - `0`: PREPARE or DONE
+    - `2`: QUARANTINED
+    - `1`: FAILED or file not found
+- `watch [--once] [--interval N]`:
+  - Output header: `Watching <inbox> (Ctrl+C to stop)`
+  - Per-file output: `<file name> -> <final_state> (<outcome or none>)`
+  - Stop message: `watch stopped`
+  - Exit code: `0`

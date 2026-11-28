@@ -210,3 +210,91 @@ Allowed input types: `.pdf` (text layer), `.eml` (plain-text part only), `.txt`.
 7. `control/STOP` file format; `kill-report` output fields.
 8. Fixture list in detail: filenames, contents, expected outcomes (including the `.pdf`, `.eml`, `.txt` price-hike versions and the unsupported-type samples).
 9. `LLMClient` interface, the `MockLLM` behaviour, and the real-provider wiring (needs the builder's provider and model).
+
+
+## 13. Phase 2 additions
+
+### 13.1 Quarantine Codes (10 in exact order)
+1. `UNSUPPORTED_FILE_TYPE`
+2. `FILE_TYPE_MISMATCH`
+3. `FILE_TOO_LARGE`
+4. `EMPTY_DOCUMENT`
+5. `PATH_OUTSIDE_INBOX`
+6. `SUSPECTED_INJECTION`
+7. `PAYEE_MISMATCH`
+8. `MISSING_FIELDS`
+9. `INVALID_FIELDS`
+10. `PRICE_MISMATCH`
+
+### 13.2 Allowed Transitions (with Phase 2 addition)
+- Extra allowed transition: `DETECT -> FAILED`
+- Transition table:
+  - `DETECT -> EXTRACT, QUARANTINED, FAILED, STOPPED`
+  - `EXTRACT -> VALIDATE, FAILED, STOPPED`
+  - `VALIDATE -> COMPARE, QUARANTINED, FAILED, STOPPED`
+  - `COMPARE -> SEARCH, DONE, FAILED, STOPPED`
+  - `SEARCH -> PREPARE, DONE, FAILED, STOPPED`
+  - `PREPARE -> AWAIT_APPROVAL, FAILED, STOPPED`
+  - `AWAIT_APPROVAL -> SUBMIT, DENIED, EXPIRED, STOPPED`
+  - `SUBMIT -> DONE, FAILED, STOPPED`
+  - Terminal states (`DONE, QUARANTINED, FAILED, STOPPED, EXPIRED, DENIED`) -> none.
+
+### 13.3 New Module Names
+- `src/agent/errors.py`
+- `src/agent/states.py`
+- `src/agent/models.py`
+- `src/agent/llm.py`
+- `src/agent/tools/documents.py`
+- `src/agent/tools/history.py`
+- `src/agent/tools/catalog.py`
+- `src/agent/tools/__init__.py`
+- `src/agent/validation.py`
+- `src/agent/orchestrator.py`
+- `src/agent/intake.py`
+
+### 13.4 Run Result Fields
+- `run_id`: text
+- `final_state`: text
+- `outcome`: text or None
+- `reason_code`: text or None
+- `reason`: text
+- `proposal`: Proposal object or None
+- `trace_path`: text
+
+### 13.5 16-Event Trace Sequence for Price Increase
+1. `run_started` (DETECT, step 0)
+2. `tool_call` (read_document, DETECT, step 1)
+3. `tool_result` (read_document, DETECT, step 1)
+4. `state_change` (DETECT -> EXTRACT, step 1)
+5. `llm_call` (extract, EXTRACT, step 1)
+6. `state_change` (EXTRACT -> VALIDATE, step 1)
+7. `tool_call` (query_history, VALIDATE, step 2)
+8. `tool_result` (query_history, VALIDATE, step 2)
+9. `state_change` (VALIDATE -> COMPARE, step 2)
+10. `llm_call` (explain, COMPARE, step 2)
+11. `state_change` (COMPARE -> SEARCH, step 2)
+12. `tool_call` (search_alternatives, SEARCH, step 3)
+13. `tool_result` (search_alternatives, SEARCH, step 3)
+14. `llm_call` (choose_plan, SEARCH, step 3)
+15. `state_change` (SEARCH -> PREPARE, step 3)
+16. `run_finished` (PREPARE, step 3)
+
+### 13.6 CLI Commands
+- `run <file>`:
+  - Output lines:
+    - `run_id: <run_id>`
+    - `final_state: <state>`
+    - `outcome: <outcome or none>`
+    - `reason_code: <code or none>`
+    - `reason: <reason>`
+    - `proposal: <proposal or none>`
+    - `trace: <path>`
+  - Exit codes:
+    - `0`: PREPARE or DONE
+    - `2`: QUARANTINED
+    - `1`: FAILED or file not found
+- `watch [--once] [--interval N]`:
+  - Output header: `Watching <inbox> (Ctrl+C to stop)`
+  - Per-file output: `<file name> -> <final_state> (<outcome or none>)`
+  - Stop message: `watch stopped`
+  - Exit code: `0`

@@ -61,3 +61,25 @@ Run test suite:
 .\.venv\Scripts\python.exe -m mock_portal
 ```
 Open [http://127.0.0.1:5055](http://127.0.0.1:5055) in your web browser.
+
+## Try the pipeline
+
+Run an audit on a sample price hike notice:
+```bash
+# Windows
+.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf
+
+# macOS / Linux
+./.venv/bin/python -m agent run fixtures/renewals/price_hike.pdf
+```
+
+Example output:
+```text
+run_id: run-20261128-065619-25bffd
+final_state: PREPARE
+outcome: none
+reason_code: none
+reason: ready for the browser step
+proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
+trace: traces\run-20261128-065619-25bffd.jsonl
+```

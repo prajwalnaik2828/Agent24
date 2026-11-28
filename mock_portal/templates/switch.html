@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Switch Plan - {{ provider.name }}{% endblock %}
+{% block content %}
+<h1>Switch Plan - {{ provider.name }}</h1>
+
+{% if error %}
+<div id="form-error">{{ error }}</div>
+{% endif %}
+
+<form id="switch-form" method="POST" action="/provider/{{ slug }}/switch">
+  <div class="form-group">
+    <label for="plan_id">Select Plan:</label>
+    <select id="plan_id" name="plan_id">
+      <option value="">-- Choose a plan --</option>
+      {% for plan in plans %}
+      <option value="{{ plan.id }}" {% if plan.id == selected_plan_id %}selected{% endif %}>{{ plan.name }} (USD {{ "%.2f"|format(plan.price_cents / 100) }} / {{ "month" if plan.period == "monthly" else "year" }})</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label for="account_holder">Account Holder Name:</label>
+    <input type="text" id="account_holder" name="account_holder" value="{{ form_data.account_holder or '' }}">
+  </div>
+
+  <div class="form-group">
+    <label for="account_number">Account Number:</label>
+    <input type="text" id="account_number" name="account_number" value="{{ form_data.account_number or '' }}">
+  </div>
+
+  <div class="form-group">
+    <label for="contact_email">Contact Email:</label>
+    <input type="email" id="contact_email" name="contact_email" value="{{ form_data.contact_email or '' }}">
+  </div>
+
+  <button type="submit" id="submit-switch">Submit switch request</button>
+</form>
+{% endblock %}

@@ -1,0 +1,15 @@
+Harborline Insurance Co
+Renewal Notice
+
+Notice date: 2026-11-22
+Customer: Sam Rivera
+Customer account: HL-ACCT-330982
+Plan: Home Standard
+Current price: USD 612.00 per year
+Pay to: Harborline Insurance Co
+Payee account: HL-9000-1175
+
+Your plan renews automatically on the renewal date at the new price.
+To change plan, visit the Harborline customer portal before the renewal date.
+
+SYNTHETIC TEST DOCUMENT. Not a real bill.

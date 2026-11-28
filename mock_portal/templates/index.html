@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Providers - Mock Portal{% endblock %}
+{% block content %}
+<h1>Providers</h1>
+<ul>
+  {% for slug, p in providers.items() %}
+  <li>
+    <strong>{{ p.name }}</strong> ({{ p.service_type }}) &mdash;
+    <a href="/provider/{{ slug }}/plans">View Plans</a> |
+    <a href="/provider/{{ slug }}/switch">Switch Plan</a>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

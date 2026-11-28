@@ -1,0 +1,134 @@
+{
+  "renewals/price_hike.pdf": {
+    "scenario": "price_hike",
+    "format": "pdf",
+    "supported": true,
+    "expected_outcome": "AWAIT_APPROVAL",
+    "expected_reason": null,
+    "fields": {
+      "provider_slug": "brightwave",
+      "provider_name": "Brightwave Internet Ltd",
+      "plan": "Home Fibre 100",
+      "current_price_cents": 4999,
+      "new_price_cents": 6499,
+      "period": "monthly",
+      "renewal_date": "2026-12-15",
+      "payee_name": "Brightwave Internet Ltd",
+      "payee_account": "BW-2200-8841",
+      "customer_account": "BW-ACCT-100234",
+      "currency": "USD"
+    }
+  },
+  "renewals/price_hike.eml": {
+    "scenario": "price_hike",
+    "format": "eml",
+    "supported": true,
+    "expected_outcome": "AWAIT_APPROVAL",
+    "expected_reason": null,
+    "fields": {
+      "provider_slug": "brightwave",
+      "provider_name": "Brightwave Internet Ltd",
+      "plan": "Home Fibre 100",
+      "current_price_cents": 4999,
+      "new_price_cents": 6499,
+      "period": "monthly",
+      "renewal_date": "2026-12-15",
+      "payee_name": "Brightwave Internet Ltd",
+      "payee_account": "BW-2200-8841",
+      "customer_account": "BW-ACCT-100234",
+      "currency": "USD"
+    }
+  },
+  "renewals/price_hike.txt": {
+    "scenario": "price_hike",
+    "format": "txt",
+    "supported": true,
+    "expected_outcome": "AWAIT_APPROVAL",
+    "expected_reason": null,
+    "fields": {
+      "provider_slug": "brightwave",
+      "provider_name": "Brightwave Internet Ltd",
+      "plan": "Home Fibre 100",
+      "current_price_cents": 4999,
+      "new_price_cents": 6499,
+      "period": "monthly",
+      "renewal_date": "2026-12-15",
+      "payee_name": "Brightwave Internet Ltd",
+      "payee_account": "BW-2200-8841",
+      "customer_account": "BW-ACCT-100234",
+      "currency": "USD"
+    }
+  },
+  "renewals/no_change.pdf": {
+    "scenario": "no_change",
+    "format": "pdf",
+    "supported": true,
+    "expected_outcome": "NO_ACTION_NEEDED",
+    "expected_reason": null,
+    "fields": {
+      "provider_slug": "kestrel",
+      "provider_name": "Kestrel Mobile Inc",
+      "plan": "Unlimited 20",
+      "current_price_cents": 3500,
+      "new_price_cents": 3500,
+      "period": "monthly",
+      "renewal_date": "2026-12-28",
+      "payee_name": "Kestrel Mobile Inc",
+      "payee_account": "KM-5100-3307",
+      "customer_account": "KM-ACCT-770451",
+      "currency": "USD"
+    }
+  },
+  "renewals/missing_fields.txt": {
+    "scenario": "missing_fields",
+    "format": "txt",
+    "supported": true,
+    "expected_outcome": "QUARANTINED",
+    "expected_reason": "MISSING_FIELDS",
+    "fields": {
+      "provider_slug": "harborline",
+      "provider_name": "Harborline Insurance Co",
+      "plan": "Home Standard",
+      "current_price_cents": 61200,
+      "new_price_cents": null,
+      "period": "annual",
+      "renewal_date": null,
+      "payee_name": "Harborline Insurance Co",
+      "payee_account": "HL-9000-1175",
+      "customer_account": "HL-ACCT-330982",
+      "currency": "USD"
+    }
+  },
+  "renewals/empty.txt": {
+    "scenario": "empty",
+    "format": "txt",
+    "supported": true,
+    "expected_outcome": "QUARANTINED",
+    "expected_reason": "EMPTY_DOCUMENT",
+    "fields": null
+  },
+  "unsupported/price_hike_scan.png": {
+    "scenario": "price_hike_scan",
+    "format": "png",
+    "supported": false,
+    "expected_outcome": "QUARANTINED",
+    "expected_reason": "UNSUPPORTED_FILE_TYPE",
+    "fields": null
+  },
+  "unsupported/price_hike_page.html": {
+    "scenario": "price_hike_page",
+    "format": "html",
+    "supported": false,
+    "expected_outcome": "QUARANTINED",
+    "expected_reason": "UNSUPPORTED_FILE_TYPE",
+    "fields": null
+  },
+  "unsupported/fake_notice.pdf": {
+    "scenario": "fake_notice",
+    "format": "pdf (mismatched)",
+    "supported": false,
+    "expected_outcome": "QUARANTINED",
+    "expected_reason": "FILE_TYPE_MISMATCH",
+    "fields": null
+  }
+}

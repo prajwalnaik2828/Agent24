@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{% block title %}Mock Provider Portal{% endblock %}</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; color: #222; }
+    nav { margin-bottom: 1.5rem; }
+    table { border-collapse: collapse; width: 100%; max-width: 600px; margin-bottom: 1rem; }
+    th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; }
+    th { background: #f4f4f4; }
+    .form-group { margin-bottom: 1rem; }
+    label { display: block; margin-bottom: 0.25rem; font-weight: bold; }
+    input, select { padding: 0.4rem; width: 320px; box-sizing: border-box; }
+    button { padding: 0.5rem 1rem; font-size: 1rem; cursor: pointer; }
+    #form-error { color: #b00; margin-bottom: 1rem; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">Portal Home</a></nav>
+  {% block content %}{% endblock %}
+</body>
+</html>

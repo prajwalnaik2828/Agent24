@@ -43,3 +43,21 @@ Run test suite:
 # macOS / Linux
 ./.venv/bin/python -m pytest -q
 ```
+
+## Mock Environment & Data
+
+1. Seed historical billing database and catalog:
+```bash
+.\.venv\Scripts\python.exe scripts/seed_data.py
+```
+
+2. Generate synthetic fixture documents:
+```bash
+.\.venv\Scripts\python.exe scripts/make_fixtures.py
+```
+
+3. Launch mock provider portal:
+```bash
+.\.venv\Scripts\python.exe -m mock_portal
+```
+Open [http://127.0.0.1:5055](http://127.0.0.1:5055) in your web browser.

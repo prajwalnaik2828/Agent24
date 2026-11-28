@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ provider.name }} - Available Plans{% endblock %}
+{% block content %}
+<h1>{{ provider.name }} - Available Plans</h1>
+<table>
+  <thead>
+    <tr>
+      <th>Plan Name</th>
+      <th>Price</th>
+      <th>Speed</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for plan in plans %}
+    <tr data-plan-id="{{ plan.id }}">
+      <td>{{ plan.name }}</td>
+      <td>USD {{ "%.2f"|format(plan.price_cents / 100) }} / {{ "month" if plan.period == "monthly" else "year" }}</td>
+      <td>{{ plan.speed_mbps ~ " Mbps" if plan.speed_mbps else "-" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p><a href="/provider/{{ slug }}/switch">Switch to a plan</a></p>
+{% endblock %}

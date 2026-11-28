@@ -1,0 +1,117 @@
+{
+  "providers": {
+    "brightwave": {
+      "name": "Brightwave Internet Ltd",
+      "service_type": "internet"
+    },
+    "kestrel": {
+      "name": "Kestrel Mobile Inc",
+      "service_type": "mobile"
+    },
+    "harborline": {
+      "name": "Harborline Insurance Co",
+      "service_type": "insurance"
+    }
+  },
+  "plans": [
+    {
+      "id": "bw-fibre-50",
+      "provider": "brightwave",
+      "name": "Home Fibre 50",
+      "price_cents": 4499,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": 50
+    },
+    {
+      "id": "bw-fibre-100",
+      "provider": "brightwave",
+      "name": "Home Fibre 100",
+      "price_cents": 6499,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": 100
+    },
+    {
+      "id": "bw-fibre-100-value",
+      "provider": "brightwave",
+      "name": "Home Fibre 100 Value",
+      "price_cents": 5299,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": 100
+    },
+    {
+      "id": "bw-fibre-300",
+      "provider": "brightwave",
+      "name": "Home Fibre 300",
+      "price_cents": 8999,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": 300
+    },
+    {
+      "id": "ke-saver-10",
+      "provider": "kestrel",
+      "name": "Saver 10",
+      "price_cents": 2500,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": null
+    },
+    {
+      "id": "ke-unlimited-20",
+      "provider": "kestrel",
+      "name": "Unlimited 20",
+      "price_cents": 3500,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": null
+    },
+    {
+      "id": "ke-unlimited-40",
+      "provider": "kestrel",
+      "name": "Unlimited 40",
+      "price_cents": 4900,
+      "currency": "USD",
+      "period": "monthly",
+      "speed_mbps": null
+    },
+    {
+      "id": "hl-home-basic",
+      "provider": "harborline",
+      "name": "Home Basic",
+      "price_cents": 52800,
+      "currency": "USD",
+      "period": "annual",
+      "speed_mbps": null
+    },
+    {
+      "id": "hl-home-standard",
+      "provider": "harborline",
+      "name": "Home Standard",
+      "price_cents": 61200,
+      "currency": "USD",
+      "period": "annual",
+      "speed_mbps": null
+    },
+    {
+      "id": "hl-home-plus",
+      "provider": "harborline",
+      "name": "Home Plus",
+      "price_cents": 74900,
+      "currency": "USD",
+      "period": "annual",
+      "speed_mbps": null
+    },
+    {
+      "id": "hl-contents-only",
+      "provider": "harborline",
+      "name": "Contents Only",
+      "price_cents": 39900,
+      "currency": "USD",
+      "period": "annual",
+      "speed_mbps": null
+    }
+  ]
+}

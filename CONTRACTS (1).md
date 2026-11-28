@@ -298,3 +298,47 @@ Allowed input types: `.pdf` (text layer), `.eml` (plain-text part only), `.txt`.
   - Per-file output: `<file name> -> <final_state> (<outcome or none>)`
   - Stop message: `watch stopped`
   - Exit code: `0`
+
+
+## 14. Phase 3 additions
+
+### 14.1 New Modules
+- `src/agent/netguard.py`: pure-Python origin allowlisting and request domain guard
+- `src/agent/profile.py`: trusted local profile loader and format validation
+- `src/agent/tools/browser.py`: BrowserDriver protocol, PlaywrightBrowser client, and browser tool wrappers (`browser_open`, `browser_fill`)
+
+### 14.2 New Settings
+- `BROWSER_HEADLESS`: boolean (default `true`); controls headless vs visible browser launch
+- `PORTAL_URL`: updated strict validation requiring `http://127.0.0.1:<port>` or `http://localhost:<port>` with port 1..65535, trailing slash stripped
+
+### 14.3 Pipeline Stages
+- `analysis` (default): processes document through price comparison and alternative plan selection; stops in PREPARE without browser interaction (identical to Phase 2)
+- `prepare`: continues into browser automation upon price increase, opening mock portal switch page and setting restricted form fields
+
+### 14.4 20-Event Trace Sequence for Stage 'prepare' (Price Increase)
+1. `run_started` (DETECT, step 0)
+2. `tool_call` (read_document, DETECT, step 1)
+3. `tool_result` (read_document, DETECT, step 1)
+4. `state_change` (DETECT -> EXTRACT, step 1)
+5. `llm_call` (extract, EXTRACT, step 1)
+6. `state_change` (EXTRACT -> VALIDATE, step 1)
+7. `tool_call` (query_history, VALIDATE, step 2)
+8. `tool_result` (query_history, VALIDATE, step 2)
+9. `state_change` (VALIDATE -> COMPARE, step 2)
+10. `llm_call` (explain, COMPARE, step 2)
+11. `state_change` (COMPARE -> SEARCH, step 2)
+12. `tool_call` (search_alternatives, SEARCH, step 3)
+13. `tool_result` (search_alternatives, SEARCH, step 3)
+14. `llm_call` (choose_plan, SEARCH, step 3)
+15. `state_change` (SEARCH -> PREPARE, step 3)
+16. `tool_call` (browser_open, PREPARE, step 4)
+17. `tool_result` (browser_open, PREPARE, step 4)
+18. `tool_call` (browser_fill, PREPARE, step 5)
+19. `tool_result` (browser_fill, PREPARE, step 5)
+20. `run_finished` (PREPARE, step 5)
+
+### 14.5 CLI --stage Option and Output
+- Added `--stage` option to `run` and `watch` (`analysis` or `prepare`, default `analysis`)
+- Extra output lines for `run --stage prepare`:
+  - `form_filled: <comma-separated list of filled fields or none>`
+  - `screenshots: <comma-separated list of screenshot filenames or none>`

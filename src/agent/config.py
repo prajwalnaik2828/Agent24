@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -31,6 +32,7 @@ class Config:
     inbox_dir: Path
     control_dir: Path
     data_dir: Path
+    browser_headless: bool = True
 
     def secret_values(self) -> list[str]:
         """Return list of non-empty secret values for redaction."""
@@ -91,6 +93,7 @@ def load_config(
         "INBOX_DIR",
         "CONTROL_DIR",
         "DATA_DIR",
+        "BROWSER_HEADLESS",
     ):
         if k in source_env:
             raw_values[k] = source_env[k]
@@ -103,6 +106,15 @@ def load_config(
         mock_mode = False
     else:
         raise ConfigError(f"Invalid MOCK_MODE value: {raw_values.get('MOCK_MODE')}")
+
+    # BROWSER_HEADLESS (default: true)
+    raw_headless = raw_values.get("BROWSER_HEADLESS", "true").strip().lower()
+    if raw_headless in TRUTHY_VALUES:
+        browser_headless = True
+    elif raw_headless in FALSY_VALUES:
+        browser_headless = False
+    else:
+        raise ConfigError(f"Invalid BROWSER_HEADLESS value: {raw_values.get('BROWSER_HEADLESS')}")
 
     llm_provider = raw_values.get("LLM_PROVIDER", "mock").strip()
     llm_model = raw_values.get("LLM_MODEL", "").strip()
@@ -139,6 +151,10 @@ def load_config(
         raise ConfigError(f"MAX_COST_USD must be greater than 0, got: {raw_cost}")
 
     portal_url = raw_values.get("PORTAL_URL", "http://127.0.0.1:5055").strip()
+    m_portal = re.match(r"^http://(127\.0\.0\.1|localhost):(\d{1,5})/?$", portal_url)
+    if not m_portal or not (1 <= int(m_portal.group(2)) <= 65535):
+        raise ConfigError("PORTAL_URL must be an http address on 127.0.0.1 or localhost, with a port")
+    portal_url = portal_url.rstrip("/")
 
     trace_dir = _resolve_dir(raw_values.get("TRACE_DIR", "traces").strip())
     inbox_dir = _resolve_dir(raw_values.get("INBOX_DIR", "inbox/renewals").strip())
@@ -158,6 +174,7 @@ def load_config(
         inbox_dir=inbox_dir,
         control_dir=control_dir,
         data_dir=data_dir,
+        browser_headless=browser_headless,
     )
 
 

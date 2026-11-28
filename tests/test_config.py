@@ -67,12 +67,12 @@ def test_env_file_loaded_and_overridden_by_environ(tmp_path: Path):
     # Proves: Settings are read from an env file and overridden by environment variables.
     env_file = tmp_path / "custom.env"
     env_file.write_text(
-        "MOCK_MODE=true\nMAX_STEPS_PER_RUN=15\nPORTAL_URL=http://env-file.local\n",
+        "MOCK_MODE=true\nMAX_STEPS_PER_RUN=15\nPORTAL_URL=http://127.0.0.1:8080\n",
         encoding="utf-8",
     )
     cfg = load_config(env_file=env_file, environ={"MAX_STEPS_PER_RUN": "25"})
     assert cfg.max_steps_per_run == 25
-    assert cfg.portal_url == "http://env-file.local"
+    assert cfg.portal_url == "http://127.0.0.1:8080"
 
 
 def test_max_steps_zero_raises_error():

@@ -83,3 +83,45 @@ reason: ready for the browser step
 proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
 trace: traces\run-20261128-065619-25bffd.jsonl
 ```
+
+## Browser step
+
+In Phase 3, the agent can navigate to the mock provider switch page, pre-fill the form fields, capture verification screenshots, and stop without submitting.
+
+1. In one terminal, start the mock portal:
+```bash
+# Windows
+.\.venv\Scripts\python.exe -m mock_portal
+
+# macOS / Linux
+./.venv/bin/python -m mock_portal
+```
+
+2. In another terminal, run with `--stage prepare`:
+```bash
+# Windows
+.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage prepare
+
+# macOS / Linux
+./.venv/bin/python -m agent run fixtures/renewals/price_hike.pdf --stage prepare
+```
+
+To watch Chromium visually instead of running headlessly, set `BROWSER_HEADLESS=false`:
+```powershell
+# PowerShell
+$env:BROWSER_HEADLESS="false"
+.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage prepare
+```
+
+Actual smoke test output:
+```text
+run_id: run-20261128-124115-c755af
+final_state: PREPARE
+outcome: none
+reason_code: none
+reason: form pre-filled; not submitted
+proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
+trace: D:\Agent24\traces\run-20261128-124115-c755af.jsonl
+form_filled: plan_id, account_holder, account_number, contact_email
+screenshots: 01-open.png, 02-fill.png
+```

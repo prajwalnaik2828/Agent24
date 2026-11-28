@@ -15,6 +15,8 @@ QUARANTINE_CODES: Tuple[str, ...] = (
     "PRICE_MISMATCH",
 )
 
+BROWSER_BLOCKED_CODES = ("DOMAIN_NOT_ALLOWED", "FIELD_NOT_ALLOWED")
+
 
 class Quarantine(Exception):
     """Raised when a renewal notice violates structural or safety invariants."""
@@ -39,4 +41,23 @@ class IllegalTransition(Exception):
 
 class LLMOutputError(Exception):
     """Raised when model output fails validation or structure constraints."""
+    pass
+
+
+class BrowserBlocked(Exception):
+    """Raised when browser access or field manipulation is blocked by safety policy."""
+
+    def __init__(self, code: str, message: str) -> None:
+        if code not in BROWSER_BLOCKED_CODES:
+            raise ValueError(f"Unknown browser blocked code: {code}")
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.message}"
+
+
+class BrowserError(Exception):
+    """Raised when browser operations fail or behave unexpectedly."""
     pass

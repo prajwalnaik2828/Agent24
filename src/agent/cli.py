@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import Enum
 import sys
 import time
 from pathlib import Path
@@ -16,6 +17,11 @@ from agent.orchestrator import run_document
 app = typer.Typer(help="Renewal Auditor CLI.")
 
 
+class Stage(str, Enum):
+    analysis = "analysis"
+    prepare = "prepare"
+
+
 @app.command()
 def version() -> None:
     """Print the package version and exit."""
@@ -23,7 +29,10 @@ def version() -> None:
 
 
 @app.command()
-def run(file: str = typer.Argument(..., help="Path to renewal notice document")) -> None:
+def run(
+    file: str = typer.Argument(..., help="Path to renewal notice document"),
+    stage: Stage = typer.Option(Stage.analysis, "--stage", help="Execution stage (analysis or prepare)"),
+) -> None:
     """Process a single renewal notice through the audit pipeline."""
     target_path = Path(file)
     if not target_path.is_file():
@@ -32,7 +41,7 @@ def run(file: str = typer.Argument(..., help="Path to renewal notice document"))
 
     config = load_default_config()
     inbox_file = ingest_into_inbox(config, target_path)
-    result = run_document(config, inbox_file)
+    result = run_document(config, inbox_file, stage=stage.value)
     archive_document(config, inbox_file, result)
 
     outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
@@ -48,6 +57,12 @@ def run(file: str = typer.Argument(..., help="Path to renewal notice document"))
     typer.echo(f"proposal: {proposal_str}")
     typer.echo(f"trace: {result.trace_path}")
 
+    if stage == Stage.prepare:
+        form_str = ", ".join(result.form_filled) if result.form_filled else "none"
+        shots_str = ", ".join(result.screenshots) if result.screenshots else "none"
+        typer.echo(f"form_filled: {form_str}")
+        typer.echo(f"screenshots: {shots_str}")
+
     if final_state_str in ("PREPARE", "DONE"):
         raise typer.Exit(code=0)
     elif final_state_str == "QUARANTINED":
@@ -60,6 +75,7 @@ def run(file: str = typer.Argument(..., help="Path to renewal notice document"))
 def watch(
     once: bool = typer.Option(False, "--once", help="Process pending files once and exit"),
     interval: float = typer.Option(1.0, "--interval", help="Polling interval in seconds"),
+    stage: Stage = typer.Option(Stage.analysis, "--stage", help="Execution stage (analysis or prepare)"),
 ) -> None:
     """Watch the inbox directory and process renewal notices as they arrive."""
     config = load_default_config()
@@ -83,7 +99,7 @@ def watch(
                     if time.time() - cand.stat().st_mtime < 1.0:
                         continue
 
-                result = run_document(config, cand)
+                result = run_document(config, cand, stage=stage.value)
                 archive_document(config, cand, result)
                 outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
                 final_state_str = result.final_state.value if hasattr(result.final_state, "value") else str(result.final_state)

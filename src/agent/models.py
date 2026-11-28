@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from typing import Any
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 
 class ExtractedRenewal(BaseModel):
@@ -89,6 +89,37 @@ class Proposal(BaseModel):
     summary: str
 
 
+class PageInfo(BaseModel):
+    """Immutable page status and visual screenshot reference."""
+    model_config = ConfigDict(frozen=True)
+
+    url: str
+    title: str
+    status: int | None
+    screenshot: str
+
+
+class FillResult(BaseModel):
+    """Immutable form fill execution result with verified values."""
+    model_config = ConfigDict(frozen=True)
+
+    filled: list[str]
+    values: dict[str, str]
+    screenshot: str
+    submit_clicked: bool = False
+
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Profile:
+    """Trusted customer profile information."""
+
+    account_holder: str
+    contact_email: str
+
+
 class RunResult(BaseModel):
     """Outcome and execution metadata of a single agent document run."""
     run_id: str
@@ -98,6 +129,8 @@ class RunResult(BaseModel):
     reason: str
     proposal: Proposal | None = None
     trace_path: str
+    form_filled: list[str] = Field(default_factory=list)
+    screenshots: list[str] = Field(default_factory=list)
 
 
 class DocumentText:

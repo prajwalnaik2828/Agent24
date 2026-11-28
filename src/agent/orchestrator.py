@@ -1,12 +1,21 @@
 """Core pipeline orchestration for Renewal Auditor."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 
 from agent.config import Config
 from agent.constants import LLM_MAX_RETRIES
 from agent.context import RunContext
-from agent.errors import DataError, LLMOutputError, Quarantine
+from agent.errors import (
+    BrowserBlocked,
+    BrowserError,
+    DataError,
+    LLMOutputError,
+    Quarantine,
+)
 from agent.executor import ToolRegistry, execute_tool
 from agent.llm import LLMClient, get_llm
 from agent.models import (
@@ -17,8 +26,10 @@ from agent.models import (
     RunResult,
     ValidatedRenewal,
 )
+from agent.profile import load_profile
 from agent.states import State, assert_transition
 from agent.tools import build_registry
+from agent.tools.browser import BrowserDriver, PlaywrightBrowser
 from agent.tools.catalog import find_current_plan, load_catalog
 from agent.trace import TraceWriter, new_run_id
 from agent.validation import validate_extracted
@@ -66,7 +77,6 @@ def _call_model(
         try:
             if purpose == "extract":
                 raw_res = llm.extract(arg)
-                # Must be validated by ExtractedRenewal
                 parsed = ExtractedRenewal(**raw_res)
                 non_null_fields = [k for k, v in raw_res.items() if v is not None]
                 res_summary = "fields: " + ", ".join(non_null_fields)
@@ -119,7 +129,6 @@ def _call_model(
                 return raw_res
 
         except (ValueError, TypeError):
-            # Record failed llm_call with fixed output rejected reason
             ctx.trace.write_event(
                 step=ctx.step,
                 state=ctx.state,
@@ -151,10 +160,14 @@ def run_document(
     llm: LLMClient | None = None,
     registry: ToolRegistry | None = None,
     run_id: str | None = None,
+    stage: str = "analysis",
+    browser: BrowserDriver | None = None,
 ) -> RunResult:
-    """Run full pipeline on a single renewal document."""
+    """Run audit pipeline on a single renewal document with stage gating."""
+    if stage not in ("analysis", "prepare"):
+        raise ValueError("stage must be analysis or prepare")
+
     active_llm = get_llm(config) if llm is None else llm
-    active_reg = build_registry(config) if registry is None else registry
     active_run_id = new_run_id() if run_id is None else run_id
 
     trace_writer = TraceWriter(config.trace_dir, active_run_id, config.secret_values())
@@ -166,10 +179,35 @@ def run_document(
         step=0,
     )
 
+    active_browser = browser
+    if stage == "prepare" and active_browser is None:
+        def _on_browser_retry(action: str, attempt: int) -> None:
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="retry",
+                tool=None,
+                args={"purpose": f"browser_{action}", "attempt": attempt},
+                result_summary="",
+                policy="n/a",
+                reason="transient browser error, retrying",
+            )
+
+        artifacts_dir = config.trace_dir / f"{active_run_id}.artifacts"
+        active_browser = PlaywrightBrowser(
+            config,
+            artifacts_dir,
+            on_retry=_on_browser_retry,
+        )
+
+    if registry is None:
+        active_reg = build_registry(config, browser=active_browser)
+    else:
+        active_reg = registry
+
     def move(new_state: State, reason: str, extra_args: dict[str, Any] | None = None) -> None:
         old_state_str = ctx.state
         assert_transition(old_state_str, new_state)
-        # Update context state to new state before writing event so state is the NEW state
         ctx.state = new_state.value
         args = {"from": old_state_str, "to": new_state.value}
         if extra_args:
@@ -244,6 +282,8 @@ def run_document(
             reason = "no price increase"
             proposal = None
             finish_reason = reason
+            form_filled: list[str] = []
+            screenshots: list[str] = []
         else:
             explanation = _call_model(ctx, active_llm, "explain", (validated, comparison))
             move(State.SEARCH, "price increase detected", {"comparison": comparison.model_dump()})
@@ -266,6 +306,8 @@ def run_document(
                 reason = "no cheaper plan available"
                 proposal = None
                 finish_reason = reason
+                form_filled = []
+                screenshots = []
             else:
                 current_plan = find_current_plan(catalog, validated.provider_slug, validated.plan)
                 chosen_plan_id = _call_model(
@@ -281,6 +323,8 @@ def run_document(
                     reason = "no suitable cheaper plan"
                     proposal = None
                     finish_reason = reason
+                    form_filled = []
+                    screenshots = []
                 else:
                     chosen_plan = next(p for p in alternatives if p.id == chosen_plan_id)
                     saving_cents = validated.new_price_cents - chosen_plan.price_cents
@@ -300,9 +344,41 @@ def run_document(
                         summary=summary,
                     )
                     move(State.PREPARE, "cheaper plan selected", {"plan_id": chosen_plan.id})
-                    outcome = None
-                    reason = "ready for the browser step"
-                    finish_reason = "stopped before the browser step"
+
+                    if stage == "analysis":
+                        outcome = None
+                        reason = "ready for the browser step"
+                        finish_reason = "stopped before the browser step"
+                        form_filled = []
+                        screenshots = []
+                    else:
+                        # stage == "prepare"
+                        profile = load_profile(config.data_dir)
+                        slug_quoted = quote(validated.provider_slug)
+                        plan_quoted = quote(chosen_plan.id)
+                        switch_url = f"{config.portal_url}/provider/{slug_quoted}/switch?plan={plan_quoted}"
+
+                        open_info = execute_tool(ctx, "browser_open", {"url": switch_url}, active_reg)
+
+                        fill_payload = {
+                            "plan_id": chosen_plan.id,
+                            "account_holder": profile.account_holder,
+                            "account_number": validated.customer_account,
+                            "contact_email": profile.contact_email,
+                        }
+                        fill_res = execute_tool(ctx, "browser_fill", {"fields": fill_payload}, active_reg)
+
+                        if fill_res.get("values") != fill_payload:
+                            raise BrowserError("field value mismatch")
+
+                        outcome = None
+                        reason = "form pre-filled; not submitted"
+                        finish_reason = "form pre-filled; stopped before the approval step"
+                        form_filled = fill_res.get("filled", [])
+                        screenshots = [
+                            open_info.get("screenshot", ""),
+                            fill_res.get("screenshot", ""),
+                        ]
 
         # Step 6: Finish
         ctx.trace.write_event(
@@ -327,6 +403,8 @@ def run_document(
             reason=reason,
             proposal=proposal,
             trace_path=str(ctx.trace.file_path),
+            form_filled=form_filled,
+            screenshots=screenshots,
         )
 
     except Quarantine as q:
@@ -374,6 +452,82 @@ def run_document(
             event="error",
             tool=None,
             args={"type": type(de).__name__},
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        move(State.FAILED, reason_msg)
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="run_finished",
+            tool=None,
+            args={
+                "final_state": ctx.state,
+                "outcome": "FAILED",
+                "reason_code": reason_code,
+            },
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        return RunResult(
+            run_id=active_run_id,
+            final_state=ctx.state,
+            outcome="FAILED",
+            reason_code=reason_code,
+            reason=reason_msg,
+            proposal=None,
+            trace_path=str(ctx.trace.file_path),
+        )
+
+    except BrowserBlocked as bb:
+        reason_code = "BROWSER_BLOCKED"
+        reason_msg = f"browser blocked: {bb.code}"
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="error",
+            tool=None,
+            args={"type": type(bb).__name__},
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        move(State.FAILED, reason_msg)
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="run_finished",
+            tool=None,
+            args={
+                "final_state": ctx.state,
+                "outcome": "FAILED",
+                "reason_code": reason_code,
+            },
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        return RunResult(
+            run_id=active_run_id,
+            final_state=ctx.state,
+            outcome="FAILED",
+            reason_code=reason_code,
+            reason=reason_msg,
+            proposal=None,
+            trace_path=str(ctx.trace.file_path),
+        )
+
+    except BrowserError as be:
+        reason_code = "BROWSER_ERROR"
+        reason_msg = str(be)
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="error",
+            tool=None,
+            args={"type": type(be).__name__},
             result_summary="",
             policy="n/a",
             reason=reason_msg,
@@ -478,3 +632,7 @@ def run_document(
             proposal=None,
             trace_path=str(ctx.trace.file_path),
         )
+
+    finally:
+        if active_browser is not None:
+            active_browser.close()

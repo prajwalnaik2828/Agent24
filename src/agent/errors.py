@@ -66,3 +66,29 @@ class ApprovalError(Exception):
 class BrowserError(Exception):
     """Raised when browser operations fail or behave unexpectedly."""
     pass
+
+
+class KillRequested(Exception):
+    """Raised when a kill request is detected."""
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+        super().__init__(f"kill requested ({source})")
+
+    def __str__(self) -> str:
+        return f"kill requested ({self.source})"
+
+
+class KillSwitchLatched(Exception):
+    """Raised when attempting an operation while kill switch is latched."""
+
+    def __init__(self, message: str = "kill switch is latched; run 'python -m agent reset' first") -> None:
+        super().__init__("kill switch is latched; run 'python -m agent reset' first")
+
+    def __str__(self) -> str:
+        return "kill switch is latched; run 'python -m agent reset' first"
+
+
+class KillSwitchUnavailable(Exception):
+    """Raised when kill switch control folder is unusable or corrupted."""
+    pass

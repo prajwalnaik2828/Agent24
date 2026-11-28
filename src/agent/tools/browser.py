@@ -8,7 +8,7 @@ from typing import Any, Callable, Protocol
 from urllib.parse import urljoin, urlsplit
 
 from agent.config import Config
-from agent.constants import TOOL_MAX_RETRIES, TOOL_TIMEOUT_S
+from agent.constants import KILL_CHECK_INTERVAL_MS, TOOL_MAX_RETRIES, TOOL_TIMEOUT_S
 from agent.errors import BrowserBlocked, BrowserError
 from agent.models import FillResult, PageInfo
 from agent.netguard import allowed_origin, is_allowed_url
@@ -36,11 +36,15 @@ class PlaywrightBrowser:
         artifacts_dir: Path | str,
         on_retry: Callable[[str, int], None] | None = None,
         timeout_ms: int | None = None,
+        check_kill: Callable[[], None] | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
     ) -> None:
         self.config = config
         self.artifacts_dir = Path(artifacts_dir)
         self.on_retry = on_retry
         self.timeout_ms = (TOOL_TIMEOUT_S * 1000) if timeout_ms is None else timeout_ms
+        self.check_kill = check_kill
+        self.sleep_fn = sleep_fn
 
         self.started = False
         self._closed = False
@@ -51,6 +55,20 @@ class PlaywrightBrowser:
         self._context: Any = None
         self._page: Any = None
         self._screenshot_counter = 0
+
+    def _sleep(self, seconds: float) -> None:
+        """Wait in slices of KILL_CHECK_INTERVAL_MS checking the kill switch."""
+        rem = seconds
+        step = KILL_CHECK_INTERVAL_MS / 1000.0
+        sleeper = self.sleep_fn or time.sleep
+        while rem > 0:
+            if self.check_kill:
+                self.check_kill()
+            to_sleep = min(step, rem)
+            sleeper(to_sleep)
+            rem -= to_sleep
+        if self.check_kill:
+            self.check_kill()
 
     @property
     def closed(self) -> bool:
@@ -131,6 +149,8 @@ class PlaywrightBrowser:
         self._ensure_browser_started()
 
         for attempt in range(1, 1 + TOOL_MAX_RETRIES + 1):
+            if self.check_kill:
+                self.check_kill()
             blocked_before = len(self.blocked_hosts)
             try:
                 resp = self._page.goto(url)
@@ -167,7 +187,7 @@ class PlaywrightBrowser:
                 if attempt <= TOOL_MAX_RETRIES:
                     if self.on_retry:
                         self.on_retry("open", attempt)
-                    time.sleep(0.5 * attempt)
+                    self._sleep(0.5 * attempt)
                 else:
                     raise BrowserError("page could not be opened")
 
@@ -196,6 +216,8 @@ class PlaywrightBrowser:
         initial_url = self._page.url
 
         for attempt in range(1, 1 + TOOL_MAX_RETRIES + 1):
+            if self.check_kill:
+                self.check_kill()
             blocked_before = len(self.blocked_hosts)
             try:
                 filled_names: list[str] = []
@@ -248,7 +270,7 @@ class PlaywrightBrowser:
                 if attempt <= TOOL_MAX_RETRIES:
                     if self.on_retry:
                         self.on_retry("fill", attempt)
-                    time.sleep(0.5 * attempt)
+                    self._sleep(0.5 * attempt)
                 else:
                     raise BrowserError("form could not be filled")
 

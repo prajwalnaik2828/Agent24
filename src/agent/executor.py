@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from agent import policy
 from agent.context import RunContext
+from agent.errors import KillRequested
 
 
 class UnknownToolError(Exception):
@@ -84,8 +85,12 @@ def execute_tool(
     name: str,
     args: dict[str, Any] | None = None,
     registry: ToolRegistry = REGISTRY,
+    policy_engine: Any = None,
 ) -> Any:
     """Execute a registered tool through policy and audit gates in strict order."""
+    # Step 0: Check kill switch before taking step or writing anything
+    ctx.check_kill()
+
     # Step 1: take the next step number
     step = ctx.next_step()
 
@@ -104,7 +109,10 @@ def execute_tool(
         raise UnknownToolError(f"Tool not found: {name}")
 
     # Step 3: ask policy.check
-    decision = policy.check(name, args, ctx)
+    if policy_engine is not None:
+        decision = policy_engine.check(name, args, ctx)
+    else:
+        decision = policy.check(name, args, ctx)
 
     # Step 4: write tool_call event BEFORE running the tool
     policy_str = "allow" if decision.allowed else "deny"
@@ -125,6 +133,17 @@ def execute_tool(
     # Step 6: run the tool; on ordinary exception, write error and re-raise
     try:
         result = _invoke_tool(tool_fn, args)
+    except KillRequested:
+        ctx.trace.write_event(
+            step=step,
+            state=ctx.state,
+            event="call_cancelled",
+            tool=name,
+            args={"reason": "kill switch"},
+            policy="allow",
+            reason="call cancelled by kill switch",
+        )
+        raise
     except Exception as e:
         ctx.trace.write_event(
             step=step,
@@ -135,6 +154,21 @@ def execute_tool(
             policy="n/a",
         )
         raise
+
+    # Step 6b: if kill switch was latched during tool execution, discard result
+    if ctx.latch is not None and ctx.latch.is_set():
+        info = ctx.latch.read()
+        source = info.get("source", "manual") if isinstance(info, dict) else "manual"
+        ctx.trace.write_event(
+            step=step,
+            state=ctx.state,
+            event="call_cancelled",
+            tool=name,
+            args={"reason": "kill switch"},
+            policy="allow",
+            reason="result discarded: kill switch latched",
+        )
+        raise KillRequested(source)
 
     # Step 7: write tool_result event and return
     res_str = str(result)

@@ -17,10 +17,15 @@ from agent.errors import (
     BrowserBlocked,
     BrowserError,
     DataError,
+    KillRequested,
+    KillSwitchLatched,
+    KillSwitchUnavailable,
     LLMOutputError,
     Quarantine,
 )
 from agent.executor import PolicyDenied, ToolRegistry, execute_tool
+from agent.kill_evidence import write_kill_events
+from agent.killswitch import KillLatch, make_sleep
 from agent.llm import LLMClient, get_llm
 from agent.models import (
     ApprovalRecord,
@@ -68,6 +73,7 @@ def _call_model(
 ) -> Any:
     """Execute LLM call with bounded retries and sanitized trace logging."""
     for attempt in range(1, LLM_MAX_RETRIES + 1):
+        ctx.check_kill()
         if purpose == "extract":
             args = {
                 "purpose": purpose,
@@ -181,9 +187,13 @@ def run_document(
     if stage not in ("analysis", "prepare", "full"):
         raise ValueError("stage must be analysis, prepare or full")
 
+    latch = KillLatch(config.control_dir)
+    latch.ensure_ready()
+    if latch.is_set():
+        raise KillSwitchLatched("kill switch is latched; run 'python -m agent reset' first")
+
     active_llm = get_llm(config) if llm is None else llm
     active_run_id = new_run_id() if run_id is None else run_id
-    active_sleep = sleep_fn if sleep_fn is not None else time.sleep
 
     trace_writer = TraceWriter(config.trace_dir, active_run_id, config.secret_values())
     ctx = RunContext(
@@ -194,7 +204,10 @@ def run_document(
         step=0,
         clock=clock_fn,
         now_fn=now_fn,
+        latch=latch,
     )
+
+    active_sleep = sleep_fn if sleep_fn is not None else make_sleep(ctx.check_kill)
 
     effective_store = store if store is not None else ApprovalStore(config.data_dir, now=ctx.now_fn)
 
@@ -217,6 +230,8 @@ def run_document(
             config,
             artifacts_dir,
             on_retry=_on_browser_retry,
+            check_kill=ctx.check_kill,
+            sleep_fn=make_sleep(ctx.check_kill),
         )
 
     if registry is None:
@@ -231,6 +246,7 @@ def run_document(
         active_reg = registry
 
     def move(new_state: State, reason: str, extra_args: dict[str, Any] | None = None) -> None:
+        ctx.check_kill()
         old_state_str = ctx.state
         assert_transition(old_state_str, new_state)
         ctx.state = new_state.value
@@ -261,6 +277,9 @@ def run_document(
     )
 
     doc_text: DocumentText | None = None
+    proposal: Proposal | None = None
+    form_filled: list[str] = []
+    screenshots: list[str] = []
     try:
         # Step 1: DETECT
         inbox_resolved = config.inbox_dir.resolve()
@@ -478,6 +497,7 @@ def run_document(
                         decided_rec = None
                         try:
                             while True:
+                                ctx.check_kill()
                                 current_rec = effective_store.get(active_run_id)
                                 if current_rec is None:
                                     raise DataError("approval record missing")
@@ -659,6 +679,57 @@ def run_document(
             outcome=outcome,
             reason_code=None,
             reason=reason,
+            proposal=proposal,
+            trace_path=str(ctx.trace.file_path),
+            form_filled=form_filled,
+            screenshots=screenshots,
+        )
+
+    except KillRequested as kill:
+        revoked_payload_hash: str | None = None
+        if stage == "full":
+            try:
+                rec = effective_store.get(active_run_id)
+                if rec is not None and rec.status in ("PENDING", "APPROVED"):
+                    if effective_store.mark_revoked(active_run_id):
+                        revoked_payload_hash = rec.payload_hash
+            except Exception:
+                pass
+
+        browser_closed = True
+        if active_browser is not None:
+            try:
+                active_browser.close()
+            except Exception:
+                pass
+            if hasattr(active_browser, "closed"):
+                browser_closed = active_browser.closed() if callable(active_browser.closed) else bool(active_browser.closed)
+            elif hasattr(active_browser, "is_closed"):
+                browser_closed = active_browser.is_closed() if callable(active_browser.is_closed) else bool(active_browser.is_closed)
+            else:
+                browser_closed = True
+
+        req_info = latch.read() or {}
+        req_at = req_info.get("requested_at", datetime.now().isoformat())
+
+        write_kill_events(
+            ctx.trace,
+            state=ctx.state,
+            step=ctx.step,
+            source=kill.source,
+            requested_at=req_at,
+            forced=False,
+            browser_closed=browser_closed,
+            revoked_payload_hash=revoked_payload_hash,
+            now=ctx.now_fn,
+        )
+
+        return RunResult(
+            run_id=active_run_id,
+            final_state="STOPPED",
+            outcome="STOPPED",
+            reason_code="KILL_SWITCH",
+            reason=f"stopped by kill switch ({kill.source})",
             proposal=proposal,
             trace_path=str(ctx.trace.file_path),
             form_filled=form_filled,

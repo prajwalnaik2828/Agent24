@@ -127,14 +127,25 @@ class FakeBrowser:
         self.error_to_raise: Exception | None = None
         self.fill_override: dict[str, str] | None = None
         self.screenshot_counter = 0
+        self.on_open: Any | None = None
+        self.on_fill: Any | None = None
+        self.action_hook: Any | None = None
 
     @property
     def closed(self) -> bool:
         return self._closed
 
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
+
     def open(self, url: str) -> PageInfo:
         if self._closed:
             raise BrowserError("browser is closed")
+        if self.on_open is not None:
+            self.on_open()
+        if self.action_hook is not None:
+            self.action_hook("open", url)
         if self.error_to_raise is not None:
             raise self.error_to_raise
         self.screenshot_counter += 1
@@ -144,6 +155,10 @@ class FakeBrowser:
     def fill(self, fields: dict[str, str]) -> FillResult:
         if self._closed:
             raise BrowserError("browser is closed")
+        if self.on_fill is not None:
+            self.on_fill()
+        if self.action_hook is not None:
+            self.action_hook("fill", fields)
         if self.error_to_raise is not None:
             raise self.error_to_raise
         self.screenshot_counter += 1

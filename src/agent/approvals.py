@@ -271,3 +271,17 @@ class ApprovalStore:
             )
             conn.commit()
             return cur.rowcount > 0
+
+    def mark_revoked(self, run_id: str) -> bool:
+        """Revoke pending or approved approval request upon kill switch event."""
+        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+            cur = conn.execute(
+                """
+                UPDATE approvals
+                SET status = 'REVOKED'
+                WHERE run_id = ? AND status IN ('PENDING', 'APPROVED');
+                """,
+                (run_id,),
+            )
+            conn.commit()
+            return cur.rowcount == 1

@@ -62,7 +62,11 @@ def _check_payee(payload: dict[str, Any], ctx: RunContext) -> PolicyDecision | N
 
 
 def check(tool: str, args: Any, ctx: RunContext) -> PolicyDecision:
-    """Evaluate guardrails G1 to G9 in strict sequence against proposed tool execution."""
+    """Evaluate guardrails in strict sequence against proposed tool execution."""
+    # 0. G12: Kill switch check
+    if ctx.latch is not None and ctx.latch.is_set():
+        return PolicyDecision(False, "kill switch is latched", "G12")
+
     tool_lower = tool.lower()
 
     # 1. G1: Spend authority is $0.00: payment tools are not allowed

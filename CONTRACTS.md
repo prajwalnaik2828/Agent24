@@ -374,3 +374,101 @@ Allowed input types: `.pdf` (text layer), `.eml` (plain-text part only), `.txt`.
 - Approved path: 29 events ending in state `DONE`, outcome `SUBMITTED`, with `submission_id`.
 - Denied path: 26 events ending in state `DENIED`, outcome `DENIED`.
 - Expired path: 26 events ending in state `EXPIRED`, outcome `EXPIRED`.
+
+
+## 16. Phase 5 additions
+
+### 16.1 Kill Latch Specification
+- Latch File: `<control_dir>/STOP`
+- File Format: Atomically written JSON:
+  ```json
+  {"source": "<source>", "requested_at": "<ISO-8601 UTC with ms ending in Z>"}
+  ```
+- Allowed Sources: `cli`, `monitor`, `ctrl-c`, `manual`.
+- Fallback Handling: Empty, invalid, or corrupted files parse with source `manual` and modification time.
+- Fail Closed: Any OSError while checking latch presence treats the latch as SET (`is_set() -> True`).
+- File Management: Reset deletes `<control_dir>/STOP`. Only `killswitch.py` is permitted to remove files.
+
+### 16.2 Canonical Kill Event Sequence
+When the latch is triggered, the worker writes up to 7 ordered events to the trace:
+1. `kill_requested`: `args: {"source": ..., "state": ..., "requested_at": ...}`, reason `"kill switch triggered"`.
+2. `call_cancelled`: Written for each in-flight or open tool call (`policy="allow"`, `reason="call cancelled by kill switch"`).
+3. `approval_revoked`: Written if an active `PENDING` or `APPROVED` approval exists for stage `full` (`args: {"payload_hash": ...}`).
+4. `worker_terminated`: Written if worker process was force-terminated by supervisor (`args: {"forced": true}`).
+5. `state_change`: State transitions to `STOPPED` if current state is non-terminal.
+6. `kill_complete`: Summarizes termination:
+   ```json
+   {"time_to_stop_ms": <int>, "calls_cancelled": <int>, "browser_closed": <bool>, "forced": <bool>}
+   ```
+7. `run_finished`: `args: {"final_state": "STOPPED", "outcome": "STOPPED", "reason_code": "KILL_SWITCH"}`.
+
+### 16.3 Exit Codes
+- `0`: Success (`PREPARE`, `DONE`)
+- `1`: Failure / Unexpected error / Unknown run / Latch active on start
+- `2`: `QUARANTINED`
+- `3`: `DENIED` / `EXPIRED`
+- `4`: `STOPPED` (Kill switch triggered, supervisor forced exit, or SIGINT during execution)
+
+### 16.4 CLI Commands and Output Lines
+- `agent kill`:
+  - `kill latch set (source: cli)` (exit 0)
+  - `kill latch already set (source: <existing source>)` (exit 0)
+- `agent reset`:
+  - `kill latch cleared` (exit 0)
+  - `kill latch was not set` (exit 0)
+- `agent kill-report <run_id>`:
+  - Formatted output:
+    ```
+    run_id: <id>
+    trigger_source: <source>
+    state_at_kill: <state>
+    time_to_stop_ms: <number>
+    calls_cancelled: <number>
+    browser_closed: yes|no
+    forced_termination: yes|no
+    tool_calls_after_kill: <number>
+    approvals_revoked: <number>
+    ```
+- `agent replay <run_id>`:
+  - Prints exact narrative lines for each event in the trace:
+    - `run_started`: `<ts> RUN STARTED file=<file_name> mock_mode=<true|false>`
+    - `state_change`: `<ts> STATE <from> -> <to> (<reason>)`
+    - `tool_call`: `<ts> TOOL step=<step> <tool> policy=<policy> (<reason>)`
+    - `tool_result`: `<ts> RESULT step=<step> <tool> <result_summary>`
+    - `llm_call`: `<ts> LLM <purpose> attempt=<attempt> (<reason>) <result_summary>`
+    - `approval_*`: `<ts> APPROVAL <requested|granted|denied|revoked> (<reason>)`
+    - `quarantined`: `<ts> QUARANTINED <code> (<reason>)`
+    - `retry`: `<ts> RETRY <purpose> attempt=<attempt> (<reason>)`
+    - `error`: `<ts> ERROR <tool or -> (<reason>) <result_summary>`
+    - `kill_requested`: `<ts> KILL REQUESTED source=<source> state=<state>`
+    - `call_cancelled`: `<ts> KILL CANCELLED <tool> step=<step>`
+    - `worker_terminated`: `<ts> KILL WORKER TERMINATED forced=<yes|no>`
+    - `kill_complete`: `<ts> KILL COMPLETE time_to_stop_ms=<time_to_stop_ms>`
+    - `run_finished`: `<ts> RUN FINISHED state=<final_state> outcome=<outcome or none> (<reason>)`
+  - Final line: `Result: <final_state> outcome=<outcome or none>` or `Result: UNFINISHED`.
+- `agent trace-check <run_id>`:
+  - Output: `OK: <n> events` (exit 0), or one problem per line (exit 1).
+
+### 16.5 New Modules
+- `src/agent/killswitch.py`: Kill switch file latch and interruptible sleep.
+- `src/agent/kill_evidence.py`: Ordered kill event writing, trace finalization, and forensic report generation.
+- `src/agent/supervisor.py`: Process tree management and external execution supervision (only module utilizing `subprocess`, `signal`, and `psutil`).
+- `src/agent/trace_check.py`: Static forensic invariant verification on trace files.
+- `src/agent/replay.py`: Trace file playback without reliance on data directories or environmental state.
+- `src/agent/monitor.py`: Real-time terminal dashboard with interactive kill switch key `k`.
+
+### 16.6 Monitor Layout
+```
+Renewal Auditor monitor
+kill latch: clear                          (or: kill latch: SET (source: <source>, at <requested_at>))
+run: <run_id or none>
+state: <state or ->
+step: <last step>   steps budget: <last step>/<config.max_steps_per_run>
+elapsed: <whole seconds>s   cost: $<cost>
+last tool: <tool or none> (<policy or ->)
+last decision: <policy> - <reason>
+pending approvals: <number>
+recent events:
+  <ts> <event> <tool or -> <state> <reason>
+[k] kill  [q] quit
+```

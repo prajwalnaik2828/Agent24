@@ -2,7 +2,9 @@
 
 from datetime import datetime, timezone
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+from agent.errors import KillRequested
 
 if TYPE_CHECKING:
     from agent.config import Config
@@ -24,6 +26,7 @@ class RunContext:
         cost_usd: float = 0.0,
         clock: Callable[[], float] | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        latch: Any | None = None,
     ) -> None:
         self.run_id = run_id
         self.config = config
@@ -35,6 +38,14 @@ class RunContext:
         self.waiting_seconds = waiting_seconds
         self.cost_usd = cost_usd
         self.now_fn = now_fn if now_fn is not None else (lambda: datetime.now(timezone.utc))
+        self.latch = latch
+
+    def check_kill(self) -> None:
+        """Check if kill switch latch is set and raise KillRequested if so."""
+        if self.latch is not None and self.latch.is_set():
+            info = self.latch.read()
+            source = info.get("source", "manual") if isinstance(info, dict) else "manual"
+            raise KillRequested(source)
 
     def next_step(self) -> int:
         """Increment step counter and return new value."""

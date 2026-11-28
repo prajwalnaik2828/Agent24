@@ -23,6 +23,7 @@ inbox/renewals/*
 # Generated mock data files (not committed)
 data/history.sqlite
 data/portal_submissions.jsonl
+data/approvals.sqlite
 
 # IDE and OS files
 .vscode/

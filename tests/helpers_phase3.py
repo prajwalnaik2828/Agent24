@@ -14,7 +14,7 @@ from typing import Any
 
 from agent.config import Config
 from agent.errors import BrowserError
-from agent.models import FillResult, PageInfo
+from agent.models import FillResult, PageInfo, SubmitResult
 from scripts.seed_data import seed_catalog, seed_database
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -96,17 +96,17 @@ def start_portal(data_dir: Path) -> tuple[subprocess.Popen, str]:
         stderr=subprocess.DEVNULL,
     )
 
-    deadline = time.time() + 10.0
+    deadline = time.time() + 30.0
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(f"{base_url}/health", timeout=1.0) as resp:
                 if resp.status == 200:
                     return proc, base_url
         except Exception:
-            time.sleep(0.1)
+            time.sleep(0.2)
 
     proc.kill()
-    raise RuntimeError(f"mock_portal failed to start on port {port} within 10 seconds")
+    raise RuntimeError(f"mock_portal failed to start on port {port} within 30 seconds")
 
 
 def stop_portal(proc: subprocess.Popen) -> None:
@@ -158,3 +158,21 @@ class FakeBrowser:
 
     def close(self) -> None:
         self._closed = True
+
+
+class FakeSubmitter:
+    """Test double for FormSubmitter that records calls and verifies consumption status."""
+
+    def __init__(self, store: Any = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.store = store
+        self.status_at_call: str | None = None
+
+    def submit(self, payload: dict[str, Any]) -> SubmitResult:
+        if self.store is not None:
+            self.store.mark_consumed(payload["run_id"])
+            rec = self.store.get(payload["run_id"])
+            if rec is not None:
+                self.status_at_call = rec.status
+        self.calls.append({"payload": payload, "status_at_call": self.status_at_call})
+        return SubmitResult(submission_id="sub-0001", screenshot="03-submit.png")

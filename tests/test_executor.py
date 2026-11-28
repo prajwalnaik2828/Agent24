@@ -17,6 +17,15 @@ from agent.policy import PolicyDecision
 from agent.trace import TraceWriter, read_trace
 
 
+@pytest.fixture(autouse=True)
+def allow_all_policy(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        policy,
+        "check",
+        lambda tool, args, ctx: PolicyDecision(True, "test-allow-all", "TEST"),
+    )
+
+
 @pytest.fixture
 def run_ctx(tmp_path: Path):
     cfg = load_config(env_file=None, environ={})
@@ -25,7 +34,7 @@ def run_ctx(tmp_path: Path):
 
 
 def test_allowed_call_writes_tool_call_then_result(run_ctx: RunContext):
-    # Proves: An allowed tool call writes tool_call then tool_result with policy allow and phase0-stub reason.
+    # Proves: An allowed tool call writes tool_call then tool_result with policy allow and test-allow-all reason.
     reg = ToolRegistry()
     reg.register("greet", lambda name: f"Hello, {name}!")
 
@@ -40,7 +49,7 @@ def test_allowed_call_writes_tool_call_then_result(run_ctx: RunContext):
     assert call_ev["tool"] == "greet"
     assert call_ev["args"] == {"name": "Alice"}
     assert call_ev["policy"] == "allow"
-    assert call_ev["reason"].startswith("phase0-stub")
+    assert call_ev["reason"].startswith("test-allow-all")
 
     assert result_ev["event"] == "tool_result"
     assert result_ev["tool"] == "greet"

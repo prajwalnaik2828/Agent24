@@ -58,6 +58,11 @@ class BrowserBlocked(Exception):
         return f"{self.code}: {self.message}"
 
 
+class ApprovalError(Exception):
+    """Raised when approval operations fail or state preconditions are violated."""
+    pass
+
+
 class BrowserError(Exception):
     """Raised when browser operations fail or behave unexpectedly."""
     pass

@@ -342,3 +342,35 @@ Allowed input types: `.pdf` (text layer), `.eml` (plain-text part only), `.txt`.
 - Extra output lines for `run --stage prepare`:
   - `form_filled: <comma-separated list of filled fields or none>`
   - `screenshots: <comma-separated list of screenshot filenames or none>`
+
+## 15. Phase 4 Additions: Policy Engine and Approval Gate
+
+### 15.1 Guardrails G1 to G9
+- G1: $0.00 spend authority (payment tools denied).
+- G2: Approval gate (`submit_switch` requires recorded human approval).
+- G3: Domain allowlist (`browser_open` only to portal origin).
+- G4: No submit or pay clicks via form fill (`browser_fill` limited to 4 fields).
+- G5: Schema-validated inputs (argument shapes strictly verified).
+- G6: Payee verification (payee details checked against billing history).
+- G7: Path confinement (`read_document` restricted to inbox).
+- G8: Resource limits (steps, active time, and cost budgets).
+- G9: Approval expiry and payload binding (30-minute expiry, payload SHA-256 hash match, one-time consumption).
+
+### 15.2 Approval Record and Database Schema
+- File: `<data_dir>/approvals.sqlite`
+- Table: `approvals` with columns `id`, `run_id`, `payload_json`, `payload_hash`, `status`, `created_at`, `expires_at`, `decided_at`, `decided_by`, `consumed_at`.
+- Status enum: `PENDING`, `APPROVED`, `DENIED`, `EXPIRED`, `CONSUMED`, `REVOKED`.
+
+### 15.3 Human Authority Separation
+- `ApprovalStore` has no method to write `APPROVED` or `DENIED`.
+- Only `human_approval.py` can record decisions, imported solely by `cli.py`.
+- Interactive approval requires typing exact `YES`. There is no `--yes` flag.
+
+### 15.4 Submit Switch Tool
+- `PlaywrightSubmitter` in `src/agent/tools/submit.py` is the only class allowed to click `#submit-switch`.
+- Approval is consumed before clicking.
+
+### 15.5 Stage "full" Trace Sequences
+- Approved path: 29 events ending in state `DONE`, outcome `SUBMITTED`, with `submission_id`.
+- Denied path: 26 events ending in state `DENIED`, outcome `DENIED`.
+- Expired path: 26 events ending in state `EXPIRED`, outcome `EXPIRED`.

@@ -120,6 +120,36 @@ class Profile:
     contact_email: str
 
 
+@dataclass(frozen=True)
+class ApprovalRecord:
+    """Immutable record of an approval request and its lifecycle state."""
+
+    run_id: str
+    payload_json: str
+    payload_hash: str
+    status: str
+    created_at: str
+    expires_at: str
+    decided_at: str | None = None
+    decided_by: str | None = None
+    consumed_at: str | None = None
+    id: int | None = None
+
+    def __str__(self) -> str:
+        return f"ApprovalRecord(run_id={self.run_id}, status={self.status}, payload_hash={self.payload_hash[:12]})"
+
+
+@dataclass(frozen=True)
+class SubmitResult:
+    """Outcome of form submission on the portal."""
+
+    submission_id: str
+    screenshot: str
+
+    def __str__(self) -> str:
+        return f"SubmitResult(submission_id={self.submission_id})"
+
+
 class RunResult(BaseModel):
     """Outcome and execution metadata of a single agent document run."""
     run_id: str
@@ -131,6 +161,7 @@ class RunResult(BaseModel):
     trace_path: str
     form_filled: list[str] = Field(default_factory=list)
     screenshots: list[str] = Field(default_factory=list)
+    submission_id: str | None = None
 
 
 class DocumentText:

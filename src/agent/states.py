@@ -40,7 +40,7 @@ ALLOWED_TRANSITIONS: Dict[State, Set[State]] = {
     State.COMPARE: {State.SEARCH, State.DONE, State.FAILED, State.STOPPED},
     State.SEARCH: {State.PREPARE, State.DONE, State.FAILED, State.STOPPED},
     State.PREPARE: {State.AWAIT_APPROVAL, State.FAILED, State.STOPPED},
-    State.AWAIT_APPROVAL: {State.SUBMIT, State.DENIED, State.EXPIRED, State.STOPPED},
+    State.AWAIT_APPROVAL: {State.SUBMIT, State.DENIED, State.EXPIRED, State.STOPPED, State.FAILED},
     State.SUBMIT: {State.DONE, State.FAILED, State.STOPPED},
     State.DONE: set(),
     State.QUARANTINED: set(),

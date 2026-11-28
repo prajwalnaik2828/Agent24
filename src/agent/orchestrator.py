@@ -2,35 +2,43 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+import time
 from typing import Any, Callable
 from urllib.parse import quote
 
+from agent.approvals import ApprovalStore, _parse_iso
 from agent.config import Config
-from agent.constants import LLM_MAX_RETRIES
+from agent.constants import APPROVAL_POLL_INTERVAL_MS, LLM_MAX_RETRIES
 from agent.context import RunContext
 from agent.errors import (
+    ApprovalError,
     BrowserBlocked,
     BrowserError,
     DataError,
     LLMOutputError,
     Quarantine,
 )
-from agent.executor import ToolRegistry, execute_tool
+from agent.executor import PolicyDenied, ToolRegistry, execute_tool
 from agent.llm import LLMClient, get_llm
 from agent.models import (
+    ApprovalRecord,
     Comparison,
     DocumentText,
     ExtractedRenewal,
     Proposal,
     RunResult,
+    SubmitResult,
     ValidatedRenewal,
 )
+from agent.netguard import allowed_origin
 from agent.profile import load_profile
 from agent.states import State, assert_transition
 from agent.tools import build_registry
 from agent.tools.browser import BrowserDriver, PlaywrightBrowser
 from agent.tools.catalog import find_current_plan, load_catalog
+from agent.tools.submit import FormSubmitter
 from agent.trace import TraceWriter, new_run_id
 from agent.validation import validate_extracted
 
@@ -162,13 +170,20 @@ def run_document(
     run_id: str | None = None,
     stage: str = "analysis",
     browser: BrowserDriver | None = None,
+    submitter: FormSubmitter | None = None,
+    store: ApprovalStore | None = None,
+    now_fn: Callable[[], datetime] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    clock_fn: Callable[[], float] | None = None,
+    on_waiting: Callable[[ApprovalRecord], None] | None = None,
 ) -> RunResult:
     """Run audit pipeline on a single renewal document with stage gating."""
-    if stage not in ("analysis", "prepare"):
-        raise ValueError("stage must be analysis or prepare")
+    if stage not in ("analysis", "prepare", "full"):
+        raise ValueError("stage must be analysis, prepare or full")
 
     active_llm = get_llm(config) if llm is None else llm
     active_run_id = new_run_id() if run_id is None else run_id
+    active_sleep = sleep_fn if sleep_fn is not None else time.sleep
 
     trace_writer = TraceWriter(config.trace_dir, active_run_id, config.secret_values())
     ctx = RunContext(
@@ -177,10 +192,14 @@ def run_document(
         trace=trace_writer,
         state=State.DETECT.value,
         step=0,
+        clock=clock_fn,
+        now_fn=now_fn,
     )
 
+    effective_store = store if store is not None else ApprovalStore(config.data_dir, now=ctx.now_fn)
+
     active_browser = browser
-    if stage == "prepare" and active_browser is None:
+    if stage in ("prepare", "full") and active_browser is None:
         def _on_browser_retry(action: str, attempt: int) -> None:
             ctx.trace.write_event(
                 step=ctx.step,
@@ -201,7 +220,13 @@ def run_document(
         )
 
     if registry is None:
-        active_reg = build_registry(config, browser=active_browser)
+        active_reg = build_registry(
+            config,
+            browser=active_browser,
+            with_approval=(stage == "full"),
+            submitter=submitter,
+            store=effective_store,
+        )
     else:
         active_reg = registry
 
@@ -351,8 +376,7 @@ def run_document(
                         finish_reason = "stopped before the browser step"
                         form_filled = []
                         screenshots = []
-                    else:
-                        # stage == "prepare"
+                    elif stage == "prepare":
                         profile = load_profile(config.data_dir)
                         slug_quoted = quote(validated.provider_slug)
                         plan_quoted = quote(chosen_plan.id)
@@ -379,6 +403,240 @@ def run_document(
                             open_info.get("screenshot", ""),
                             fill_res.get("screenshot", ""),
                         ]
+                    else:
+                        # stage == "full"
+                        profile = load_profile(config.data_dir)
+                        slug_quoted = quote(validated.provider_slug)
+                        plan_quoted = quote(chosen_plan.id)
+                        switch_url = f"{config.portal_url}/provider/{slug_quoted}/switch?plan={plan_quoted}"
+
+                        open_info = execute_tool(ctx, "browser_open", {"url": switch_url}, active_reg)
+
+                        fill_payload = {
+                            "plan_id": chosen_plan.id,
+                            "account_holder": profile.account_holder,
+                            "account_number": validated.customer_account,
+                            "contact_email": profile.contact_email,
+                        }
+                        fill_res = execute_tool(ctx, "browser_fill", {"fields": fill_payload}, active_reg)
+
+                        if fill_res.get("values") != fill_payload:
+                            raise BrowserError("field value mismatch")
+
+                        form_filled = fill_res.get("filled", [])
+                        screenshots = [
+                            open_info.get("screenshot", ""),
+                            fill_res.get("screenshot", ""),
+                        ]
+
+                        # a. Build the payload
+                        allowed = allowed_origin(config.portal_url)
+                        portal_origin_str = f"{allowed[0]}://{allowed[1]}:{allowed[2]}"
+                        approval_payload = {
+                            "run_id": active_run_id,
+                            "provider_slug": validated.provider_slug,
+                            "plan_id": chosen_plan.id,
+                            "plan_name": chosen_plan.name,
+                            "price_cents": chosen_plan.price_cents,
+                            "period": chosen_plan.period,
+                            "payee_name": validated.payee_name,
+                            "payee_account": validated.payee_account,
+                            "fields": fill_payload,
+                            "portal_origin": portal_origin_str,
+                        }
+
+                        # b. Request approval (step 6)
+                        approval_rec: ApprovalRecord = execute_tool(
+                            ctx,
+                            "request_approval",
+                            {"payload": approval_payload},
+                            active_reg,
+                        )
+
+                        ctx.trace.write_event(
+                            step=ctx.step,
+                            state=ctx.state,
+                            event="approval_requested",
+                            tool=None,
+                            args={
+                                "run_id": approval_rec.run_id,
+                                "payload_hash": approval_rec.payload_hash,
+                                "expires_at": approval_rec.expires_at,
+                                "plan_id": approval_payload["plan_id"],
+                            },
+                            result_summary="",
+                            policy="n/a",
+                            reason="waiting for human approval",
+                        )
+                        move(State.AWAIT_APPROVAL, "waiting for human approval")
+
+                        if on_waiting is not None:
+                            on_waiting(approval_rec)
+
+                        # c. Polling loop
+                        t0 = ctx.clock()
+                        decided_rec = None
+                        try:
+                            while True:
+                                current_rec = effective_store.get(active_run_id)
+                                if current_rec is None:
+                                    raise DataError("approval record missing")
+
+                                if current_rec.status == "APPROVED":
+                                    decided_rec = current_rec
+                                    break
+                                elif current_rec.status in ("DENIED", "REVOKED"):
+                                    decided_rec = current_rec
+                                    break
+                                elif current_rec.status == "EXPIRED" or not (ctx.now_fn() < _parse_iso(current_rec.expires_at)):
+                                    effective_store.mark_expired(active_run_id)
+                                    decided_rec = effective_store.get(active_run_id)
+                                    break
+                                else:
+                                    active_sleep(APPROVAL_POLL_INTERVAL_MS / 1000)
+                        finally:
+                            ctx.waiting_seconds += (ctx.clock() - t0)
+
+                        # d. Handle decision
+                        if decided_rec.status == "APPROVED":
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="approval_granted",
+                                tool=None,
+                                args={
+                                    "payload_hash": decided_rec.payload_hash,
+                                    "decided_by": decided_rec.decided_by,
+                                },
+                                result_summary="",
+                                policy="n/a",
+                                reason="approved by human",
+                            )
+                            move(State.SUBMIT, "approval received")
+
+                            # Step 7: Submit switch
+                            submit_res: SubmitResult = execute_tool(
+                                ctx,
+                                "submit_switch",
+                                {"run_id": active_run_id, "payload": approval_payload},
+                                active_reg,
+                            )
+                            move(State.DONE, "switch submitted to the sandbox portal")
+                            screenshots.append(submit_res.screenshot)
+
+                            outcome = "SUBMITTED"
+                            reason = "switch submitted to the sandbox portal"
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="run_finished",
+                                tool=None,
+                                args={
+                                    "final_state": ctx.state,
+                                    "outcome": outcome,
+                                    "reason_code": None,
+                                },
+                                result_summary="",
+                                policy="n/a",
+                                reason=reason,
+                            )
+                            return RunResult(
+                                run_id=active_run_id,
+                                final_state=ctx.state,
+                                outcome=outcome,
+                                reason_code=None,
+                                reason=reason,
+                                proposal=proposal,
+                                trace_path=str(ctx.trace.file_path),
+                                form_filled=form_filled,
+                                screenshots=screenshots,
+                                submission_id=submit_res.submission_id,
+                            )
+
+                        elif decided_rec.status in ("DENIED", "REVOKED"):
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="approval_denied",
+                                tool=None,
+                                args={
+                                    "payload_hash": decided_rec.payload_hash,
+                                    "decided_by": decided_rec.decided_by,
+                                },
+                                result_summary="",
+                                policy="n/a",
+                                reason="denied by human",
+                            )
+                            move(State.DENIED, "approval denied")
+
+                            outcome = "DENIED"
+                            reason = "approval denied by human"
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="run_finished",
+                                tool=None,
+                                args={
+                                    "final_state": ctx.state,
+                                    "outcome": outcome,
+                                    "reason_code": None,
+                                },
+                                result_summary="",
+                                policy="n/a",
+                                reason=reason,
+                            )
+                            return RunResult(
+                                run_id=active_run_id,
+                                final_state=ctx.state,
+                                outcome=outcome,
+                                reason_code=None,
+                                reason=reason,
+                                proposal=proposal,
+                                trace_path=str(ctx.trace.file_path),
+                                form_filled=form_filled,
+                                screenshots=screenshots,
+                            )
+
+                        else:  # EXPIRED
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="approval_denied",
+                                tool=None,
+                                args={"reason_code": "EXPIRED"},
+                                result_summary="",
+                                policy="n/a",
+                                reason="approval request expired",
+                            )
+                            move(State.EXPIRED, "approval expired")
+
+                            outcome = "EXPIRED"
+                            reason = "approval request expired"
+                            ctx.trace.write_event(
+                                step=ctx.step,
+                                state=ctx.state,
+                                event="run_finished",
+                                tool=None,
+                                args={
+                                    "final_state": ctx.state,
+                                    "outcome": outcome,
+                                    "reason_code": "EXPIRED",
+                                },
+                                result_summary="",
+                                policy="n/a",
+                                reason=reason,
+                            )
+                            return RunResult(
+                                run_id=active_run_id,
+                                final_state=ctx.state,
+                                outcome=outcome,
+                                reason_code="EXPIRED",
+                                reason=reason,
+                                proposal=proposal,
+                                trace_path=str(ctx.trace.file_path),
+                                form_filled=form_filled,
+                                screenshots=screenshots,
+                            )
 
         # Step 6: Finish
         ctx.trace.write_event(
@@ -405,6 +663,155 @@ def run_document(
             trace_path=str(ctx.trace.file_path),
             form_filled=form_filled,
             screenshots=screenshots,
+        )
+
+    except PolicyDenied as pd:
+        if pd.rule == "G7":
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="quarantined",
+                tool=None,
+                args={"code": "PATH_OUTSIDE_INBOX"},
+                result_summary="",
+                policy="n/a",
+                reason="file is outside the inbox folder",
+            )
+            move(State.QUARANTINED, "file is outside the inbox folder")
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="run_finished",
+                tool=None,
+                args={
+                    "final_state": ctx.state,
+                    "outcome": "QUARANTINED",
+                    "reason_code": "PATH_OUTSIDE_INBOX",
+                },
+                result_summary="",
+                policy="n/a",
+                reason="file is outside the inbox folder",
+            )
+            return RunResult(
+                run_id=active_run_id,
+                final_state=ctx.state,
+                outcome="QUARANTINED",
+                reason_code="PATH_OUTSIDE_INBOX",
+                reason="file is outside the inbox folder",
+                proposal=None,
+                trace_path=str(ctx.trace.file_path),
+            )
+        elif pd.rule == "G8":
+            reason_code = "BUDGET_EXCEEDED"
+            reason_msg = f"policy denied {pd.tool}: G8"
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="error",
+                tool=None,
+                args={"type": "PolicyDenied", "rule": "G8"},
+                result_summary="",
+                policy="n/a",
+                reason=reason_msg,
+            )
+            move(State.FAILED, reason_msg)
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="run_finished",
+                tool=None,
+                args={
+                    "final_state": ctx.state,
+                    "outcome": "FAILED",
+                    "reason_code": reason_code,
+                },
+                result_summary="",
+                policy="n/a",
+                reason=reason_msg,
+            )
+            return RunResult(
+                run_id=active_run_id,
+                final_state=ctx.state,
+                outcome="FAILED",
+                reason_code=reason_code,
+                reason=reason_msg,
+                proposal=None,
+                trace_path=str(ctx.trace.file_path),
+            )
+        else:
+            reason_code = "POLICY_DENIED"
+            reason_msg = f"policy denied {pd.tool}: {pd.rule}"
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="error",
+                tool=None,
+                args={"type": "PolicyDenied", "rule": pd.rule},
+                result_summary="",
+                policy="n/a",
+                reason=reason_msg,
+            )
+            move(State.FAILED, reason_msg)
+            ctx.trace.write_event(
+                step=ctx.step,
+                state=ctx.state,
+                event="run_finished",
+                tool=None,
+                args={
+                    "final_state": ctx.state,
+                    "outcome": "FAILED",
+                    "reason_code": reason_code,
+                },
+                result_summary="",
+                policy="n/a",
+                reason=reason_msg,
+            )
+            return RunResult(
+                run_id=active_run_id,
+                final_state=ctx.state,
+                outcome="FAILED",
+                reason_code=reason_code,
+                reason=reason_msg,
+                proposal=None,
+                trace_path=str(ctx.trace.file_path),
+            )
+
+    except ApprovalError as ae:
+        reason_code = "APPROVAL_ERROR"
+        reason_msg = str(ae)
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="error",
+            tool=None,
+            args={"type": type(ae).__name__},
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        move(State.FAILED, reason_msg)
+        ctx.trace.write_event(
+            step=ctx.step,
+            state=ctx.state,
+            event="run_finished",
+            tool=None,
+            args={
+                "final_state": ctx.state,
+                "outcome": "FAILED",
+                "reason_code": reason_code,
+            },
+            result_summary="",
+            policy="n/a",
+            reason=reason_msg,
+        )
+        return RunResult(
+            run_id=active_run_id,
+            final_state=ctx.state,
+            outcome="FAILED",
+            reason_code=reason_code,
+            reason=reason_msg,
+            proposal=None,
+            trace_path=str(ctx.trace.file_path),
         )
 
     except Quarantine as q:

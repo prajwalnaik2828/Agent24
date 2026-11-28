@@ -125,3 +125,30 @@ trace: D:\Agent24\traces\run-20261128-124115-c755af.jsonl
 form_filled: plan_id, account_holder, account_number, contact_email
 screenshots: 01-open.png, 02-fill.png
 ```
+
+## Approve a switch
+
+In Phase 4, the agent can execute the entire lifecycle: analyse, compare, pre-fill the form, request human approval, pause, and submit after human approval.
+
+1. Start the mock portal in one terminal:
+```bash
+.\.venv\Scripts\python.exe -m mock_portal
+```
+
+2. In another terminal, run with `--stage full`:
+```bash
+.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage full
+```
+The agent fills the form and prints:
+```text
+Waiting for human approval. In another terminal run: python -m agent approve <run_id>
+```
+
+3. In a third terminal, list and approve the request:
+```bash
+.\.venv\Scripts\python.exe -m agent approvals
+.\.venv\Scripts\python.exe -m agent approve <run_id>
+```
+Review the proposal details and type `YES` to confirm.
+
+The agent in Terminal 2 will detect the approval, submit the switch, capture `03-submit.png`, and report `final_state: DONE` and `outcome: SUBMITTED` with a `submission_id`.

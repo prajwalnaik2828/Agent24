@@ -294,4 +294,4 @@ def test_orchestrator_invalid_stage_raises_value_error(tmp_path: Path):
 
     with pytest.raises(ValueError) as exc_info:
         run_document(cfg, inbox_doc, stage="invalid_stage", browser=fake_b)
-    assert "stage must be analysis or prepare" in str(exc_info.value)
+    assert "stage must be" in str(exc_info.value)

@@ -244,63 +244,70 @@ def check_end_to_end_executor() -> None:
     name = "End-to-end tool execution and secret redaction verification"
     temp_dir = tempfile.mkdtemp()
     try:
+        from agent import policy
         from agent.config import load_config
         from agent.context import RunContext
         from agent.executor import ToolRegistry, execute_tool
+        from agent.policy import PolicyDecision
         from agent.trace import TraceWriter, read_trace
 
-        secret = "super_confidential_secret_value"
-        cfg = load_config(env_file=None, environ={})
-        writer = TraceWriter(temp_dir, "run-e2e-check", secret_values=[secret])
-        ctx = RunContext(run_id="run-e2e-check", config=cfg, trace=writer)
+        orig_check = policy.check
+        policy.check = lambda tool, args, ctx: PolicyDecision(True, "test-allow-all", "TEST")
+        try:
+            secret = "super_confidential_secret_value"
+            cfg = load_config(env_file=None, environ={})
+            writer = TraceWriter(temp_dir, "run-e2e-check", secret_values=[secret])
+            ctx = RunContext(run_id="run-e2e-check", config=cfg, trace=writer)
 
-        registry = ToolRegistry()
-        registry.register("echo", lambda x: f"Echo: {x}")
+            registry = ToolRegistry()
+            registry.register("echo", lambda x: f"Echo: {x}")
 
-        arg_val = f"data_with_{secret}"
-        result = execute_tool(ctx, "echo", {"x": arg_val}, registry=registry)
+            arg_val = f"data_with_{secret}"
+            result = execute_tool(ctx, "echo", {"x": arg_val}, registry=registry)
 
-        if result != f"Echo: {arg_val}":
-            report(name, False, f"Unexpected tool result: {result}")
-            return
+            if result != f"Echo: {arg_val}":
+                report(name, False, f"Unexpected tool result: {result}")
+                return
 
-        events = read_trace(writer.file_path)
-        if len(events) != 2:
-            report(name, False, f"Expected exactly 2 trace lines, found {len(events)}")
-            return
+            events = read_trace(writer.file_path)
+            if len(events) != 2:
+                report(name, False, f"Expected exactly 2 trace lines, found {len(events)}")
+                return
 
-        call_ev, result_ev = events[0], events[1]
-        raw_text = Path(writer.file_path).read_text(encoding="utf-8")
-        if secret in raw_text:
-            report(name, False, "Secret appeared in trace file text")
-            return
+            call_ev, result_ev = events[0], events[1]
+            raw_text = Path(writer.file_path).read_text(encoding="utf-8")
+            if secret in raw_text:
+                report(name, False, "Secret appeared in trace file text")
+                return
 
-        expected_fields = {
-            "ts",
-            "run_id",
-            "step",
-            "state",
-            "event",
-            "tool",
-            "args",
-            "result_summary",
-            "policy",
-            "reason",
-            "cost_usd",
-        }
-        if set(call_ev.keys()) != expected_fields or set(result_ev.keys()) != expected_fields:
-            report(name, False, "Trace event missing required 11 fields")
-            return
+            expected_fields = {
+                "ts",
+                "run_id",
+                "step",
+                "state",
+                "event",
+                "tool",
+                "args",
+                "result_summary",
+                "policy",
+                "reason",
+                "cost_usd",
+            }
+            if set(call_ev.keys()) != expected_fields or set(result_ev.keys()) != expected_fields:
+                report(name, False, "Trace event missing required 11 fields")
+                return
 
-        if call_ev["event"] != "tool_call" or call_ev["tool"] != "echo" or call_ev["policy"] != "allow":
-            report(name, False, f"Unexpected tool_call attributes: {call_ev}")
-            return
+            if call_ev["event"] != "tool_call" or call_ev["tool"] != "echo" or call_ev["policy"] != "allow":
+                report(name, False, f"Unexpected tool_call attributes: {call_ev}")
+                return
 
-        if result_ev["event"] != "tool_result" or result_ev["tool"] != "echo":
-            report(name, False, f"Unexpected tool_result attributes: {result_ev}")
-            return
+            if result_ev["event"] != "tool_result" or result_ev["tool"] != "echo":
+                report(name, False, f"Unexpected tool_result attributes: {result_ev}")
+                return
 
-        report(name, True)
+            report(name, True)
+        finally:
+            policy.check = orig_check
     except Exception as e:
         report(name, False, str(e))
     finally:

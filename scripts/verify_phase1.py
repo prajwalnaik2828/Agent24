@@ -3,6 +3,7 @@
 from email import policy
 import email
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -45,9 +46,12 @@ def check_1_phase0_passes() -> None:
     name = "Phase 0 still passes"
     try:
         p0_script = PROJECT_ROOT / "scripts/verify_phase0.py"
+        env = dict(os.environ)
+        env["VERIFY_CHAINED"] = "1"
         res = subprocess.run(
             [sys.executable, str(p0_script)],
             cwd=str(PROJECT_ROOT),
+            env=env,
             capture_output=True,
             text=True,
         )
@@ -551,9 +555,22 @@ def check_12_portal_host_and_cli() -> None:
 
 def check_13_pytest_passes_and_test_count() -> None:
     name = "Whole test suite passes with >=25 new Phase 1 tests"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
+    own_files = [
+        "tests/test_seed_data.py",
+        "tests/test_fixtures.py",
+        "tests/test_portal.py",
+    ]
     try:
-        cmd = [sys.executable, "-m", "pytest", "-q"]
-        res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+        if chained:
+            cmd = [sys.executable, "-m", "pytest"] + own_files + ["-q"]
+            timeout = 180
+        else:
+            cmd = [sys.executable, "-m", "pytest", "-q"]
+            timeout = 1800
+        res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=timeout)
         out = (res.stdout + "\n" + res.stderr).strip()
         last_line = out.splitlines()[-1] if out else ""
 
@@ -566,25 +583,27 @@ def check_13_pytest_passes_and_test_count() -> None:
             report(name, False, f"Pytest failed: {last_line}")
             return
 
-        # Check new test files test count
-        new_tests_cmd = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "tests/test_seed_data.py",
-            "tests/test_fixtures.py",
-            "tests/test_portal.py",
-        ]
-        res_new = subprocess.run(new_tests_cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
-        out_new = (res_new.stdout + "\n" + res_new.stderr).strip()
-        last_line_new = out_new.splitlines()[-1] if out_new else ""
-        match_new = re.search(r"(\d+)\s+passed", last_line_new)
-        new_passed = int(match_new.group(1)) if match_new else 0
+        if chained:
+            if passed_count < 25:
+                report(name, False, f"Phase 1 test files contain {passed_count} tests, expected at least 25")
+                return
+        else:
+            # Check new test files test count when running full suite
+            new_tests_cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+            ] + own_files
+            res_new = subprocess.run(new_tests_cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True, timeout=180)
+            out_new = (res_new.stdout + "\n" + res_new.stderr).strip()
+            last_line_new = out_new.splitlines()[-1] if out_new else ""
+            match_new = re.search(r"(\d+)\s+passed", last_line_new)
+            new_passed = int(match_new.group(1)) if match_new else 0
 
-        if new_passed < 25:
-            report(name, False, f"Phase 1 test files contain {new_passed} tests, expected at least 25")
-            return
+            if new_passed < 25:
+                report(name, False, f"Phase 1 test files contain {new_passed} tests, expected at least 25")
+                return
 
         report(name, True)
     except Exception as e:

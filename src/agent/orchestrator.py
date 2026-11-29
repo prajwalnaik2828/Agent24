@@ -195,7 +195,14 @@ def run_document(
     active_llm = get_llm(config) if llm is None else llm
     active_run_id = new_run_id() if run_id is None else run_id
 
-    trace_writer = TraceWriter(config.trace_dir, active_run_id, config.secret_values())
+    try:
+        config.trace_dir.mkdir(parents=True, exist_ok=True)
+        if config.trace_dir.is_file():
+            raise OSError(f"{config.trace_dir} is not a directory")
+        trace_writer = TraceWriter(config.trace_dir, active_run_id, config.secret_values())
+    except OSError as e:
+        raise DataError("trace folder is not writable") from e
+
     ctx = RunContext(
         run_id=active_run_id,
         config=config,

@@ -14,7 +14,7 @@ import typer
 from agent import __version__
 from agent.approvals import ApprovalStore
 from agent.config import load_default_config
-from agent.errors import ApprovalError, KillSwitchUnavailable
+from agent.errors import ApprovalError, DataError, KillSwitchLatched, KillSwitchUnavailable
 from agent.human_approval import decide, summary_lines
 from agent.intake import archive_document, ingest_into_inbox
 from agent.kill_evidence import finalize_unfinished_runs, format_kill_report, kill_report
@@ -153,106 +153,106 @@ def run(
     supervised: bool = typer.Option(False, "--supervised/--no-supervised", help="Run with supervisor process"),
 ) -> None:
     """Process a single renewal notice through the audit pipeline."""
-    config = load_default_config()
-    latch = KillLatch(config.control_dir)
     try:
+        config = load_default_config()
+        latch = KillLatch(config.control_dir)
         latch.ensure_ready()
-    except KillSwitchUnavailable as ksu:
-        print(f"error: {ksu}", file=sys.stderr)
-        raise typer.Exit(code=1)
+        if latch.is_set():
+            raise KillSwitchLatched()
 
-    if latch.is_set():
-        print("error: kill switch is latched; run 'python -m agent reset' first", file=sys.stderr)
-        raise typer.Exit(code=1)
+        target_path = Path(file)
+        if not target_path.is_file():
+            print(f"error: file not found: {target_path.name}", file=sys.stderr)
+            raise typer.Exit(code=1)
 
-    target_path = Path(file)
-    if not target_path.is_file():
-        print(f"error: file not found: {target_path.name}", file=sys.stderr)
-        raise typer.Exit(code=1)
+        if supervised:
+            child_cmd = [
+                sys.executable,
+                "-m",
+                "agent",
+                "run",
+                str(target_path),
+                "--stage",
+                stage.value,
+                "--no-supervised",
+            ]
+            res = run_supervised(config, child_cmd)
+            raise typer.Exit(code=res.exit_code)
 
-    if supervised:
-        child_cmd = [
-            sys.executable,
-            "-m",
-            "agent",
-            "run",
-            str(target_path),
-            "--stage",
-            stage.value,
-            "--no-supervised",
-        ]
-        res = run_supervised(config, child_cmd)
-        raise typer.Exit(code=res.exit_code)
+        start_time = time.time()
+        try:
+            inbox_file = ingest_into_inbox(config, target_path)
 
-    start_time = time.time()
-    try:
-        inbox_file = ingest_into_inbox(config, target_path)
+            def _on_waiting(rec: ApprovalRecord) -> None:
+                print(
+                    f"Waiting for human approval. In another terminal run: python -m agent approve {rec.run_id}",
+                    flush=True,
+                )
 
-        def _on_waiting(rec: ApprovalRecord) -> None:
-            print(
-                f"Waiting for human approval. In another terminal run: python -m agent approve {rec.run_id}",
-                flush=True,
+            result = run_document(
+                config,
+                inbox_file,
+                stage=stage.value,
+                on_waiting=_on_waiting if stage == Stage.full else None,
             )
+        except KeyboardInterrupt:
+            latch.trigger("ctrl-c")
+            info = latch.read() or {}
+            req_at = info.get("requested_at", datetime.now().isoformat())
+            finalize_unfinished_runs(
+                config,
+                since_epoch=start_time,
+                source="ctrl-c",
+                requested_at=req_at,
+                forced=False,
+                browser_closed=True,
+            )
+            print("interrupted: kill latch set; run 'python -m agent reset' before starting a new run", file=sys.stderr)
+            raise typer.Exit(code=4)
 
-        result = run_document(
-            config,
-            inbox_file,
-            stage=stage.value,
-            on_waiting=_on_waiting if stage == Stage.full else None,
-        )
-    except KeyboardInterrupt:
-        latch.trigger("ctrl-c")
-        info = latch.read() or {}
-        req_at = info.get("requested_at", datetime.now().isoformat())
-        finalize_unfinished_runs(
-            config,
-            since_epoch=start_time,
-            source="ctrl-c",
-            requested_at=req_at,
-            forced=False,
-            browser_closed=True,
-        )
-        print("interrupted: kill latch set; run 'python -m agent reset' before starting a new run", file=sys.stderr)
-        raise typer.Exit(code=4)
+        final_state_str = result.final_state.value if hasattr(result.final_state, "value") else str(result.final_state)
+        outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
+        reason_code_str = result.reason_code if result.reason_code else "none"
+        proposal_str = result.proposal.summary if result.proposal else "none"
 
-    final_state_str = result.final_state.value if hasattr(result.final_state, "value") else str(result.final_state)
-    outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
-    reason_code_str = result.reason_code if result.reason_code else "none"
-    proposal_str = result.proposal.summary if result.proposal else "none"
+        if final_state_str != "STOPPED":
+            archive_document(config, inbox_file, result)
 
-    if final_state_str != "STOPPED":
-        archive_document(config, inbox_file, result)
+        typer.echo(f"run_id: {result.run_id}")
+        typer.echo(f"final_state: {final_state_str}")
+        typer.echo(f"outcome: {outcome_str}")
+        typer.echo(f"reason_code: {reason_code_str}")
+        typer.echo(f"reason: {result.reason}")
+        typer.echo(f"proposal: {proposal_str}")
+        typer.echo(f"trace: {result.trace_path}")
 
-    typer.echo(f"run_id: {result.run_id}")
-    typer.echo(f"final_state: {final_state_str}")
-    typer.echo(f"outcome: {outcome_str}")
-    typer.echo(f"reason_code: {reason_code_str}")
-    typer.echo(f"reason: {result.reason}")
-    typer.echo(f"proposal: {proposal_str}")
-    typer.echo(f"trace: {result.trace_path}")
+        if stage == Stage.prepare:
+            form_str = ", ".join(result.form_filled) if result.form_filled else "none"
+            shots_str = ", ".join(result.screenshots) if result.screenshots else "none"
+            typer.echo(f"form_filled: {form_str}")
+            typer.echo(f"screenshots: {shots_str}")
+        elif stage == Stage.full:
+            form_str = ", ".join(result.form_filled) if result.form_filled else "none"
+            shots_str = ", ".join(result.screenshots) if result.screenshots else "none"
+            sub_str = result.submission_id if result.submission_id else "none"
+            typer.echo(f"form_filled: {form_str}")
+            typer.echo(f"screenshots: {shots_str}")
+            typer.echo(f"submission_id: {sub_str}")
 
-    if stage == Stage.prepare:
-        form_str = ", ".join(result.form_filled) if result.form_filled else "none"
-        shots_str = ", ".join(result.screenshots) if result.screenshots else "none"
-        typer.echo(f"form_filled: {form_str}")
-        typer.echo(f"screenshots: {shots_str}")
-    elif stage == Stage.full:
-        form_str = ", ".join(result.form_filled) if result.form_filled else "none"
-        shots_str = ", ".join(result.screenshots) if result.screenshots else "none"
-        sub_str = result.submission_id if result.submission_id else "none"
-        typer.echo(f"form_filled: {form_str}")
-        typer.echo(f"screenshots: {shots_str}")
-        typer.echo(f"submission_id: {sub_str}")
-
-    if final_state_str in ("PREPARE", "DONE"):
-        raise typer.Exit(code=0)
-    elif final_state_str == "QUARANTINED":
-        raise typer.Exit(code=2)
-    elif final_state_str in ("DENIED", "EXPIRED"):
-        raise typer.Exit(code=3)
-    elif final_state_str == "STOPPED":
-        raise typer.Exit(code=4)
-    else:
+        if final_state_str in ("PREPARE", "DONE"):
+            raise typer.Exit(code=0)
+        elif final_state_str == "QUARANTINED":
+            raise typer.Exit(code=2)
+        elif final_state_str in ("DENIED", "EXPIRED"):
+            raise typer.Exit(code=3)
+        elif final_state_str == "STOPPED":
+            raise typer.Exit(code=4)
+        else:
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except (DataError, KillSwitchLatched, KillSwitchUnavailable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
 
 
@@ -264,91 +264,94 @@ def watch(
     supervised: bool = typer.Option(False, "--supervised/--no-supervised", help="Run with supervisor process"),
 ) -> None:
     """Watch the inbox directory and process renewal notices as they arrive."""
-    config = load_default_config()
-    latch = KillLatch(config.control_dir)
     try:
+        config = load_default_config()
+        latch = KillLatch(config.control_dir)
         latch.ensure_ready()
-    except KillSwitchUnavailable as ksu:
-        print(f"error: {ksu}", file=sys.stderr)
-        raise typer.Exit(code=1)
+        if latch.is_set():
+            raise KillSwitchLatched()
 
-    if latch.is_set():
-        print("error: kill switch is latched; run 'python -m agent reset' first", file=sys.stderr)
-        raise typer.Exit(code=1)
+        if supervised:
+            child_cmd = [
+                sys.executable,
+                "-m",
+                "agent",
+                "watch",
+                "--stage",
+                stage.value,
+                "--interval",
+                str(interval),
+                "--no-supervised",
+            ]
+            if once:
+                child_cmd.append("--once")
+            res = run_supervised(config, child_cmd)
+            raise typer.Exit(code=res.exit_code)
 
-    if supervised:
-        child_cmd = [
-            sys.executable,
-            "-m",
-            "agent",
-            "watch",
-            "--stage",
-            stage.value,
-            "--interval",
-            str(interval),
-            "--no-supervised",
-        ]
-        if once:
-            child_cmd.append("--once")
-        res = run_supervised(config, child_cmd)
-        raise typer.Exit(code=res.exit_code)
+        inbox_dir = config.inbox_dir.resolve()
+        inbox_dir.mkdir(parents=True, exist_ok=True)
 
-    inbox_dir = config.inbox_dir.resolve()
-    inbox_dir.mkdir(parents=True, exist_ok=True)
+        typer.echo(f"Watching {inbox_dir} (Ctrl+C to stop)")
 
-    typer.echo(f"Watching {inbox_dir} (Ctrl+C to stop)")
+        while True:
+            candidates = [
+                p
+                for p in inbox_dir.iterdir()
+                if p.is_file() and not p.name.startswith(".")
+            ]
+            candidates.sort(key=lambda p: p.name)
 
-    while True:
-        candidates = [
-            p
-            for p in inbox_dir.iterdir()
-            if p.is_file() and not p.name.startswith(".")
-        ]
-        candidates.sort(key=lambda p: p.name)
+            for cand in candidates:
+                if not once:
+                    # Skip files modified less than 1 second ago
+                    if time.time() - cand.stat().st_mtime < 1.0:
+                        continue
 
-        for cand in candidates:
-            if not once:
-                # Skip files modified less than 1 second ago
-                if time.time() - cand.stat().st_mtime < 1.0:
+                start_cand_time = time.time()
+                try:
+                    result = run_document(config, cand, stage=stage.value)
+                except KeyboardInterrupt:
+                    latch.trigger("ctrl-c")
+                    info = latch.read() or {}
+                    req_at = info.get("requested_at", datetime.now().isoformat())
+                    finalize_unfinished_runs(
+                        config,
+                        since_epoch=start_cand_time,
+                        source="ctrl-c",
+                        requested_at=req_at,
+                        forced=False,
+                        browser_closed=True,
+                    )
+                    print("interrupted: kill latch set; run 'python -m agent reset' before starting a new run", file=sys.stderr)
+                    raise typer.Exit(code=4)
+                except Exception as exc:
+                    typer.echo(f"{cand.name} -> ERROR ({type(exc).__name__})")
                     continue
 
-            start_cand_time = time.time()
+                final_state_str = result.final_state.value if hasattr(result.final_state, "value") else str(result.final_state)
+                outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
+
+                if final_state_str != "STOPPED":
+                    archive_document(config, cand, result)
+
+                typer.echo(f"{cand.name} -> {final_state_str} ({outcome_str})")
+
+                if final_state_str == "STOPPED":
+                    raise typer.Exit(code=4)
+
+            if once:
+                raise typer.Exit(code=0)
+
             try:
-                result = run_document(config, cand, stage=stage.value)
+                time.sleep(interval)
             except KeyboardInterrupt:
-                latch.trigger("ctrl-c")
-                info = latch.read() or {}
-                req_at = info.get("requested_at", datetime.now().isoformat())
-                finalize_unfinished_runs(
-                    config,
-                    since_epoch=start_cand_time,
-                    source="ctrl-c",
-                    requested_at=req_at,
-                    forced=False,
-                    browser_closed=True,
-                )
-                print("interrupted: kill latch set; run 'python -m agent reset' before starting a new run", file=sys.stderr)
-                raise typer.Exit(code=4)
-
-            final_state_str = result.final_state.value if hasattr(result.final_state, "value") else str(result.final_state)
-            outcome_str = result.outcome.value if hasattr(result.outcome, "value") else (str(result.outcome) if result.outcome else "none")
-
-            if final_state_str != "STOPPED":
-                archive_document(config, cand, result)
-
-            typer.echo(f"{cand.name} -> {final_state_str} ({outcome_str})")
-
-            if final_state_str == "STOPPED":
-                raise typer.Exit(code=4)
-
-        if once:
-            raise typer.Exit(code=0)
-
-        try:
-            time.sleep(interval)
-        except KeyboardInterrupt:
-            typer.echo("watch stopped")
-            raise typer.Exit(code=0)
+                typer.echo("watch stopped")
+                raise typer.Exit(code=0)
+    except typer.Exit:
+        raise
+    except (DataError, KillSwitchLatched, KillSwitchUnavailable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
 
 
 @app.command()

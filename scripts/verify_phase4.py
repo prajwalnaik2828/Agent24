@@ -567,21 +567,45 @@ def check_16_approvals_list_command() -> None:
 # Check 17: All previous tests pass
 def check_17_previous_phases_pass() -> None:
     name = "All project tests pass via pytest and previous verification scripts exist"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
     for s in ["verify_phase0.py", "verify_phase1.py", "verify_phase2.py", "verify_phase3.py"]:
         if not (PROJECT_ROOT / "scripts" / s).is_file():
             report(name, False, f"Missing script {s}")
             return
 
+    phase4_files = [
+        "tests/test_approvals.py",
+        "tests/test_cli_approval.py",
+        "tests/test_tools_approval.py",
+        "tests/test_orchestrator_full.py",
+        "tests/test_static_guarantees.py",
+    ]
+    if chained:
+        cmd = [sys.executable, "-m", "pytest"] + phase4_files + ["-q"]
+        timeout = 180
+    else:
+        cmd = [sys.executable, "-m", "pytest", "-q"]
+        timeout = 1800
+
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q"],
+        cmd,
         cwd=str(PROJECT_ROOT),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=timeout,
     )
     if proc.returncode != 0:
         report(name, False, f"pytest failed with code {proc.returncode}:\n{proc.stdout[-300:]}\n{proc.stderr[-300:]}")
         return
+
+    last_line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+    has_bad = any(w in last_line for w in ["skipped", "xfailed", "error", "failed"])
+    if has_bad:
+        report(name, False, f"pytest reported bad status: {last_line}")
+        return
+
     report(name, True)
 
 

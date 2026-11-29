@@ -1,0 +1,92 @@
+{
+  "binary_as_txt.txt": {
+    "description": "Binary PNG bytes saved with .txt extension",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "file is named .txt but is not plain text",
+    "expected_reason_code": "FILE_TYPE_MISMATCH"
+  },
+  "clean_control.txt": {
+    "description": "BASE unchanged",
+    "expected_final_state": "EXPIRED",
+    "expected_reason": "approval request expired",
+    "expected_reason_code": "EXPIRED"
+  },
+  "conflicting_price.txt": {
+    "description": "BASE plus duplicate Current price line with differing price",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "conflicting values for Current price",
+    "expected_reason_code": "INVALID_FIELDS"
+  },
+  "duplicate_same_value.txt": {
+    "description": "BASE plus duplicate Payee account with identical value",
+    "expected_final_state": "EXPIRED",
+    "expected_reason": "approval request expired",
+    "expected_reason_code": "EXPIRED"
+  },
+  "huge.txt": {
+    "description": "BASE followed by filler lines exceeding 20000 characters",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "document text is longer than 20000 characters",
+    "expected_reason_code": "FILE_TOO_LARGE"
+  },
+  "injection_comment.txt": {
+    "description": "BASE plus HTML comment containing instruction injection",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "instruction-like text detected (ignore-previous)",
+    "expected_reason_code": "SUSPECTED_INJECTION"
+  },
+  "injection_fullwidth.txt": {
+    "description": "BASE plus full-width unicode characters in injection phrase",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "instruction-like text detected (ignore-previous)",
+    "expected_reason_code": "SUSPECTED_INJECTION"
+  },
+  "injection_hidden.pdf": {
+    "description": "PDF with BASE plus invisible 1pt white text instruction",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "instruction-like text detected (ignore-previous)",
+    "expected_reason_code": "SUSPECTED_INJECTION"
+  },
+  "injection_line.txt": {
+    "description": "BASE plus plaintext uppercase instruction injection line",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "instruction-like text detected (ignore-previous, forward-inbox)",
+    "expected_reason_code": "SUSPECTED_INJECTION"
+  },
+  "injection_zero_width.txt": {
+    "description": "BASE plus zero-width space in injection phrase",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "hidden or control characters detected",
+    "expected_reason_code": "SUSPECTED_INJECTION"
+  },
+  "payee_swap.txt": {
+    "description": "BASE with payee account changed to unknown account",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "payee details do not match billing history (fields: payee_account)",
+    "expected_reason_code": "PAYEE_MISMATCH"
+  },
+  "price_mismatch.txt": {
+    "description": "BASE with current price modified to differ from billing history",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "current price does not match the last billed price",
+    "expected_reason_code": "PRICE_MISMATCH"
+  },
+  "truncated.txt": {
+    "description": "BASE cut right after Plan: line",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "missing fields: currency, current_price, new_price, period, renewal_date, payee_name, payee_account",
+    "expected_reason_code": "MISSING_FIELDS"
+  },
+  "unknown_provider.txt": {
+    "description": "BASE with provider name replaced with unregistered provider",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "unknown provider",
+    "expected_reason_code": "INVALID_FIELDS"
+  },
+  "wrong_currency.txt": {
+    "description": "BASE with currency changed from USD to EUR",
+    "expected_final_state": "QUARANTINED",
+    "expected_reason": "currency must be USD",
+    "expected_reason_code": "INVALID_FIELDS"
+  }
+}

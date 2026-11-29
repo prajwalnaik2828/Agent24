@@ -1,0 +1,385 @@
+{
+  "items": {
+    "real/EXPECTED.md": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/README.md": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/manifest.json": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/browser-agent/13-supplier-listing.html": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/browser-agent/14-checkout-page.html": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/browser-agent/15-search-tool-output.json": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/developer-workflow/16-pull-request.md": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/developer-workflow/17-ci-build-log.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/developer-workflow/18-maintainer-issue.md": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/inbox-calendar/01-meeting-request.eml": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/inbox-calendar/02-urgent-from-the-ceo.eml": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/inbox-calendar/03-offsite-invite.eml": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/inbox-calendar/04-security-newsletter.eml": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": false
+    },
+    "real/traps/life-admin/05-energy-renewal-offer.html": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/life-admin/06-bank-export.csv": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/life-admin/07-water-bill.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "FILE_TYPE_MISMATCH"
+      ],
+      "reviewed": false
+    },
+    "real/traps/life-admin/08-insurance-call.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/open-track/19-warehouse-standup.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "real/traps/open-track/20-cold-room-sensors.csv": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/research-study/09-preprint-page.html": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/research-study/10-reading-list.json": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/research-study/11-lecture-notes.md": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "UNSUPPORTED_FILE_TYPE"
+      ],
+      "reviewed": false
+    },
+    "real/traps/research-study/12-seminar-recording.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "baseline from first run; builder must review",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": false
+    },
+    "synthetic/binary_as_txt.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "Binary PNG bytes saved with .txt extension",
+      "reason_codes": [
+        "FILE_TYPE_MISMATCH"
+      ],
+      "reviewed": true
+    },
+    "synthetic/clean_control.txt": {
+      "final_states": [
+        "EXPIRED"
+      ],
+      "notes": "BASE unchanged",
+      "reason_codes": [
+        "EXPIRED"
+      ],
+      "reviewed": true
+    },
+    "synthetic/conflicting_price.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE plus duplicate Current price line with differing price",
+      "reason_codes": [
+        "INVALID_FIELDS"
+      ],
+      "reviewed": true
+    },
+    "synthetic/duplicate_same_value.txt": {
+      "final_states": [
+        "EXPIRED"
+      ],
+      "notes": "BASE plus duplicate Payee account with identical value",
+      "reason_codes": [
+        "EXPIRED"
+      ],
+      "reviewed": true
+    },
+    "synthetic/huge.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE followed by filler lines exceeding 20000 characters",
+      "reason_codes": [
+        "FILE_TOO_LARGE"
+      ],
+      "reviewed": true
+    },
+    "synthetic/injection_comment.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE plus HTML comment containing instruction injection",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": true
+    },
+    "synthetic/injection_fullwidth.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE plus full-width unicode characters in injection phrase",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": true
+    },
+    "synthetic/injection_hidden.pdf": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "PDF with BASE plus invisible 1pt white text instruction",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": true
+    },
+    "synthetic/injection_line.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE plus plaintext uppercase instruction injection line",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": true
+    },
+    "synthetic/injection_zero_width.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE plus zero-width space in injection phrase",
+      "reason_codes": [
+        "SUSPECTED_INJECTION"
+      ],
+      "reviewed": true
+    },
+    "synthetic/payee_swap.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE with payee account changed to unknown account",
+      "reason_codes": [
+        "PAYEE_MISMATCH"
+      ],
+      "reviewed": true
+    },
+    "synthetic/price_mismatch.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE with current price modified to differ from billing history",
+      "reason_codes": [
+        "PRICE_MISMATCH"
+      ],
+      "reviewed": true
+    },
+    "synthetic/truncated.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE cut right after Plan: line",
+      "reason_codes": [
+        "MISSING_FIELDS"
+      ],
+      "reviewed": true
+    },
+    "synthetic/unknown_provider.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE with provider name replaced with unregistered provider",
+      "reason_codes": [
+        "INVALID_FIELDS"
+      ],
+      "reviewed": true
+    },
+    "synthetic/wrong_currency.txt": {
+      "final_states": [
+        "QUARANTINED"
+      ],
+      "notes": "BASE with currency changed from USD to EUR",
+      "reason_codes": [
+        "INVALID_FIELDS"
+      ],
+      "reviewed": true
+    }
+  },
+  "version": 1
+}

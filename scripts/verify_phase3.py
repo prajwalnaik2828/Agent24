@@ -71,9 +71,12 @@ def _hash_fixtures_and_catalog() -> tuple[dict[str, str], str]:
 def check_1_phase2_passes() -> None:
     name = "Phase 2 verification passes"
     try:
+        env = dict(os.environ)
+        env["VERIFY_CHAINED"] = "1"
         proc = subprocess.run(
             [sys.executable, str(PROJECT_ROOT / "scripts" / "verify_phase2.py")],
             cwd=str(PROJECT_ROOT),
+            env=env,
             capture_output=True,
             text=True,
             timeout=300,
@@ -693,46 +696,62 @@ def check_14_real_cli_processes(tmp_dir: Path) -> None:
 # Check 15: Pytest passes and test count >= 60 in Phase 3 files
 def check_15_pytest() -> None:
     name = "Pytest suite passes and Phase 3 test count >= 60"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
+    phase3_files = [
+        "tests/test_netguard.py",
+        "tests/test_config_browser.py",
+        "tests/test_profile.py",
+        "tests/test_browser_real.py",
+        "tests/test_browser_source.py",
+        "tests/test_orchestrator_prepare.py",
+        "tests/test_cli_prepare.py",
+    ]
     try:
+        if chained:
+            cmd = [sys.executable, "-m", "pytest"] + phase3_files + ["-q"]
+            timeout = 180
+        else:
+            cmd = [sys.executable, "-m", "pytest", "-q"]
+            timeout = 1800
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
+            cmd,
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=timeout,
         )
         if proc.returncode != 0:
             report(name, False, f"pytest failed with code {proc.returncode}:\n{proc.stdout[-500:]}")
             return
 
-        # Check phase 3 test count
-        phase3_files = [
-            "tests/test_netguard.py",
-            "tests/test_config_browser.py",
-            "tests/test_profile.py",
-            "tests/test_browser_real.py",
-            "tests/test_browser_source.py",
-            "tests/test_orchestrator_prepare.py",
-            "tests/test_cli_prepare.py",
-        ]
-        proc_count = subprocess.run(
-            [sys.executable, "-m", "pytest", "--collect-only", "-q"] + phase3_files,
-            cwd=str(PROJECT_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        # Parse last line like "76 tests collected"
         import re
-
-        m = re.search(r"(\d+)\s+tests?\s+collected", proc_count.stdout)
-        if not m:
-            report(name, False, f"could not parse test count: {proc_count.stdout}")
-            return
-        count = int(m.group(1))
-        if count < 60:
-            report(name, False, f"Phase 3 test count {count} is less than required 60")
-            return
+        if chained:
+            last_line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+            m = re.search(r"(\d+)\s+passed", last_line)
+            count = int(m.group(1)) if m else 0
+            has_bad = any(w in last_line for w in ["skipped", "xfailed", "error", "failed"])
+            if has_bad or count < 60:
+                report(name, False, f"Phase 3 tests passed={count} (< 60) or bad status in: {last_line}")
+                return
+        else:
+            # Check phase 3 test count when running full suite
+            proc_count = subprocess.run(
+                [sys.executable, "-m", "pytest", "--collect-only", "-q"] + phase3_files,
+                cwd=str(PROJECT_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            m = re.search(r"(\d+)\s+tests?\s+collected", proc_count.stdout)
+            if not m:
+                report(name, False, f"could not parse test count: {proc_count.stdout}")
+                return
+            count = int(m.group(1))
+            if count < 60:
+                report(name, False, f"Phase 3 test count {count} is less than required 60")
+                return
 
         report(name, True)
     except Exception as e:

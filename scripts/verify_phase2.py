@@ -88,7 +88,9 @@ def check_1_phase1_still_passes() -> None:
     name = "Phase 1 still passes (including Phase 0)"
     try:
         cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "verify_phase1.py")]
-        res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
+        env = dict(os.environ)
+        env["VERIFY_CHAINED"] = "1"
+        res = subprocess.run(cmd, cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True)
         if res.returncode == 0 and "PHASE 1: PASS" in res.stdout:
             report(name, True)
         else:
@@ -589,12 +591,32 @@ def check_15_safety_hygiene() -> None:
 # Check 16: pytest passes with >=90 new tests
 def check_16_pytest_passes() -> None:
     name = "Full test suite passes with >=90 new Phase 2 tests (none skipped/xfailed/errored)"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
+    new_test_files = [
+        "tests/test_states.py",
+        "tests/test_models.py",
+        "tests/test_readers.py",
+        "tests/test_tools.py",
+        "tests/test_llm.py",
+        "tests/test_validation.py",
+        "tests/test_orchestrator.py",
+        "tests/test_intake_cli.py",
+    ]
     try:
+        if chained:
+            cmd = [sys.executable, "-m", "pytest"] + new_test_files + ["-q"]
+            timeout = 180
+        else:
+            cmd = [sys.executable, "-m", "pytest", "-q"]
+            timeout = 1800
         res = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
+            cmd,
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
         if res.returncode != 0:
             report(name, False, f"pytest failed with code {res.returncode}:\n{res.stdout}")
@@ -610,25 +632,19 @@ def check_16_pytest_passes() -> None:
         # Check no skipped, xfailed, error
         has_bad = any(w in last_line for w in ["skipped", "xfailed", "error", "failed"])
 
-        # Count tests in new test files
-        new_test_files = [
-            "tests/test_states.py",
-            "tests/test_models.py",
-            "tests/test_readers.py",
-            "tests/test_tools.py",
-            "tests/test_llm.py",
-            "tests/test_validation.py",
-            "tests/test_orchestrator.py",
-            "tests/test_intake_cli.py",
-        ]
-        res_new = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "--collect-only"] + new_test_files,
-            cwd=str(PROJECT_ROOT),
-            capture_output=True,
-            text=True,
-        )
-        m_new = re.search(r"(\d+)\s+tests?\s+collected", res_new.stdout)
-        new_count = int(m_new.group(1)) if m_new else 0
+        if chained:
+            new_count = total_passed
+        else:
+            # Count tests in new test files when full suite is run
+            res_new = subprocess.run(
+                [sys.executable, "-m", "pytest", "-q", "--collect-only"] + new_test_files,
+                cwd=str(PROJECT_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            m_new = re.search(r"(\d+)\s+tests?\s+collected", res_new.stdout)
+            new_count = int(m_new.group(1)) if m_new else 0
 
         if not has_bad and new_count >= 90:
             report(name, True)

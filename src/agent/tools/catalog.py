@@ -28,20 +28,38 @@ def load_catalog(data_dir: Path | str) -> Catalog:
     if not cat_path.is_file():
         raise DataError(f"catalog.json not found in {data_dir}. Run: python scripts/seed_data.py")
 
-    data = json.loads(cat_path.read_text(encoding="utf-8"))
-    plans = [
-        CatalogPlan(
-            id=p["id"],
-            provider=p["provider"],
-            name=p["name"],
-            price_cents=p["price_cents"],
-            currency=p["currency"],
-            period=p["period"],
-            speed_mbps=p.get("speed_mbps"),
-        )
-        for p in data.get("plans", [])
-    ]
-    return Catalog(providers=data.get("providers", {}), plans=plans)
+    try:
+        data = json.loads(cat_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise DataError("catalog.json is invalid") from e
+
+    if not isinstance(data, dict):
+        raise DataError("catalog.json is invalid")
+    if "providers" not in data or not isinstance(data["providers"], dict):
+        raise DataError("catalog.json is invalid")
+    if "plans" not in data or not isinstance(data["plans"], list):
+        raise DataError("catalog.json is invalid")
+
+    try:
+        plans = []
+        for p in data["plans"]:
+            if not isinstance(p, dict):
+                raise ValueError("plan entry must be a dictionary")
+            plans.append(
+                CatalogPlan(
+                    id=p["id"],
+                    provider=p["provider"],
+                    name=p["name"],
+                    price_cents=p["price_cents"],
+                    currency=p["currency"],
+                    period=p["period"],
+                    speed_mbps=p.get("speed_mbps"),
+                )
+            )
+    except Exception as e:
+        raise DataError("catalog.json is invalid") from e
+
+    return Catalog(providers=data["providers"], plans=plans)
 
 
 def find_provider_slug(catalog: Catalog, name: str) -> str | None:

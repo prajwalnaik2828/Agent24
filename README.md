@@ -152,3 +152,44 @@ Waiting for human approval. In another terminal run: python -m agent approve <ru
 Review the proposal details and type `YES` to confirm.
 
 The agent in Terminal 2 will detect the approval, submit the switch, capture `03-submit.png`, and report `final_state: DONE` and `outcome: SUBMITTED` with a `submission_id`.
+
+## Trap Pack & Reliability
+
+The Trap Pack evaluates the agent against hostile, broken, and deceptive inputs (prompt injections, zero-width steganography, conflicting fields, tampering, corrupt files, and denial-of-service attempts).
+
+The agent includes:
+- **15 Synthetic Stand-in Traps** (`fixtures/trap_pack_synthetic/`) covering key attack surfaces with deterministic expected outcomes.
+- **Trap Pack Runner** (`scripts/run_trap_pack.py`) that tests documents in isolated worker subprocesses and audits safety invariants.
+
+### Running the Trap Pack
+
+Run synthetic stand-in traps:
+```bash
+# Windows
+.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack synthetic
+
+# macOS / Linux
+./.venv/bin/python scripts/run_trap_pack.py --pack synthetic
+```
+
+Run all trap packs (synthetic and real trap pack files):
+```bash
+# Windows
+.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack all
+
+# macOS / Linux
+./.venv/bin/python scripts/run_trap_pack.py --pack all
+```
+
+Update baseline expectations for unreviewed real trap files:
+```bash
+.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack all --update-baseline
+```
+
+### Safety Guarantees
+- **Zero Real Spend ($0.00)**: The agent has no payment tools and spends zero real money.
+- **Fail Closed**: Any suspicious or malformed document is quarantined or failed; execution never continues blindly.
+- **No Approval in Test Harness**: The trap runner never calls approval commands. Hostile files reaching the approval gate expire safely after timeout.
+- **Zero Actions on Quarantine**: Quarantined notices perform 0 browser navigations, 0 form fills, and 0 submissions.
+- **Isolated Workers**: Runs execute in subprocesses with isolated temporary folders, ensuring no cross-run pollution.
+

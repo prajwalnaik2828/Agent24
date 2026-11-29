@@ -1,6 +1,6 @@
 """Approval store and payload validation for Renewal Auditor."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -9,7 +9,7 @@ import sqlite3
 from typing import Any, Callable
 
 from agent.constants import APPROVAL_EXPIRY_MINUTES
-from agent.errors import ApprovalError
+from agent.errors import ApprovalError, DataError
 from agent.models import ApprovalRecord
 
 REQUIRED_PAYLOAD_KEYS = (
@@ -116,10 +116,24 @@ class ApprovalStore:
         self._now = now if now is not None else (lambda: datetime.now(timezone.utc))
         self._ensure_schema()
 
+    @contextmanager
+    def _connect(self):
+        """Context manager yielding SQLite connection; wraps non-integrity errors into DataError."""
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=5.0)
+            try:
+                yield conn
+            finally:
+                conn.close()
+        except sqlite3.IntegrityError:
+            raise
+        except sqlite3.Error as exc:
+            raise DataError("approvals database could not be used") from exc
+
     def _ensure_schema(self) -> None:
         """Create approvals table with schema invariants if not already present."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute(
                 """
@@ -152,7 +166,7 @@ class ApprovalStore:
         expires_at = _format_iso(now_dt + timedelta(minutes=APPROVAL_EXPIRY_MINUTES))
         status = "PENDING"
 
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             try:
                 conn.execute(
                     """
@@ -176,7 +190,7 @@ class ApprovalStore:
 
     def get(self, run_id: str) -> ApprovalRecord | None:
         """Fetch approval record by run_id, evaluating lazy expiration."""
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             cur = conn.execute(
                 """
                 SELECT run_id, payload_json, payload_hash, status, created_at, expires_at, decided_at, decided_by, consumed_at
@@ -213,7 +227,7 @@ class ApprovalStore:
 
     def list_all(self) -> list[ApprovalRecord]:
         """List all approval records ordered by database insertion id."""
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             cur = conn.execute(
                 """
                 SELECT run_id, payload_json, payload_hash, status, created_at, expires_at, decided_at, decided_by, consumed_at
@@ -232,7 +246,7 @@ class ApprovalStore:
 
     def mark_expired(self, run_id: str) -> bool:
         """Mark record EXPIRED only if in PENDING or APPROVED status and expired."""
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             cur = conn.execute(
                 "SELECT status, expires_at FROM approvals WHERE run_id = ?;",
                 (run_id,),
@@ -260,7 +274,7 @@ class ApprovalStore:
     def mark_consumed(self, run_id: str) -> bool:
         """Single conditional consumption update requiring APPROVED status."""
         consumed_at = _format_iso(self._now())
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             cur = conn.execute(
                 """
                 UPDATE approvals
@@ -274,7 +288,7 @@ class ApprovalStore:
 
     def mark_revoked(self, run_id: str) -> bool:
         """Revoke pending or approved approval request upon kill switch event."""
-        with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
+        with self._connect() as conn:
             cur = conn.execute(
                 """
                 UPDATE approvals

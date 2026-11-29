@@ -30,3 +30,9 @@ data/approvals.sqlite
 .idea/
 .DS_Store
 Thumbs.db
+
+# Trap pack fixtures and results (must be committed)
+!fixtures/trap_pack/
+!fixtures/trap_pack_synthetic/
+!tests/trap_*
+

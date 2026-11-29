@@ -84,9 +84,12 @@ def _hash_files() -> tuple[dict[str, str], str, str]:
 # Check 1: Phase 4 still passes
 def check_1_phase4() -> None:
     name = "Phase 4 still passes (verify_phase4.py)"
+    env = dict(os.environ)
+    env["VERIFY_CHAINED"] = "1"
     proc = subprocess.run(
         [sys.executable, str(PROJECT_ROOT / "scripts" / "verify_phase4.py")],
         cwd=str(PROJECT_ROOT),
+        env=env,
         capture_output=True,
         text=True,
     )
@@ -871,6 +874,9 @@ def check_17_hygiene() -> None:
 # Check 18: Pytest passes with at least 110 tests
 def check_18_pytest() -> None:
     name = "Pytest suite passes with at least 110 new Phase 5 tests"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
     p5_files = [
         "tests/test_killswitch.py",
         "tests/test_executor_kill.py",
@@ -896,10 +902,22 @@ def check_18_pytest() -> None:
         report(name, False, f"Only {count} Phase 5 tests collected (< 110)")
         return
 
-    # Run full test suite
-    r_test = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True)
+    if chained:
+        cmd = [sys.executable, "-m", "pytest", *p5_files, "-q"]
+        timeout = 180
+    else:
+        cmd = [sys.executable, "-m", "pytest", "-q"]
+        timeout = 1800
+
+    r_test = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if r_test.returncode != 0:
         report(name, False, f"pytest failed with code {r_test.returncode}:\n{r_test.stdout}\n{r_test.stderr}")
+        return
+
+    last_line = r_test.stdout.strip().splitlines()[-1] if r_test.stdout.strip() else ""
+    has_bad = any(w in last_line for w in ["skipped", "xfailed", "error", "failed"])
+    if has_bad:
+        report(name, False, f"pytest reported bad status: {last_line}")
         return
 
     report(name, True)

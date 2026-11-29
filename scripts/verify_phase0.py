@@ -1,6 +1,7 @@
 """Phase 0 verification script running comprehensive compliance checks."""
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -192,13 +193,29 @@ def check_git_status() -> None:
 
 def check_pytest_run() -> None:
     name = "Pytest passes with at least 40 tests and no skips/failures"
+    chained = os.environ.get("VERIFY_CHAINED") == "1"
+    if chained:
+        name += " (own test files; the full suite runs at the top level)"
+    own_files = [
+        "tests/test_config.py",
+        "tests/test_trace.py",
+        "tests/test_executor.py",
+        "tests/test_policy.py",
+        "tests/test_cli.py",
+    ]
     try:
-        cmd = [sys.executable, "-m", "pytest", "-q"]
+        if chained:
+            cmd = [sys.executable, "-m", "pytest"] + own_files + ["-q"]
+            timeout = 180
+        else:
+            cmd = [sys.executable, "-m", "pytest", "-q"]
+            timeout = 1800
         res = subprocess.run(
             cmd,
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
         output = res.stdout + "\n" + res.stderr
         last_line = output.strip().splitlines()[-1] if output.strip() else ""

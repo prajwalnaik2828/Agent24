@@ -139,7 +139,12 @@ The agent enforces strict data boundaries and defense-in-depth:
 
 ## Kill switch and monitor
 - **How to trigger:** Execute `python -m agent kill` in any terminal, press `k` while viewing `python -m agent monitor`, press `Ctrl+C` in a supervised run, or create the sentinel file `control/STOP`.
-- **What happens:** The agent stops cooperatively within 100 ms at regular polling checkpoints throughout orchestrator, browser sleep loops, and tool executions. Under `--supervised` mode, the supervisor process force-terminates the worker process tree after 3 seconds if cooperative shutdown stalls. Pending approval requests are immediately marked `REVOKED`.
+- **What happens:** The kill latch is verified across four distinct execution contexts:
+  - **Tool calls & state transitions:** Checked synchronously before every tool call and state change (0 ms latency).
+  - **Approval wait:** While waiting for human approval, the 500 ms polling sleep (`APPROVAL_POLL_INTERVAL_MS`) is sliced into 100 ms intervals (`KILL_CHECK_INTERVAL_MS`), checking the latch every 100 ms.
+  - **Browser retry sleeps:** Sliced into 100 ms intervals, checking the latch every 100 ms during transient error backoff.
+  - **Supervisor force-termination:** In `--supervised` mode, the supervisor checks the latch every 100 ms and force-terminates the worker process after 3.0 seconds (`KILL_FORCE_AFTER_S`) if cooperative shutdown stalls.
+  - Pending approval requests are immediately marked `REVOKED`.
 - **Reading the evidence:** Inspect forensics via `python -m agent kill-report <run_id>`, review the event narrative via `python -m agent replay <run_id>`, or validate constraints via `python -m agent trace-check <run_id>`.
 - **Resetting:** Clear the latch with `python -m agent reset` before starting subsequent runs.
 

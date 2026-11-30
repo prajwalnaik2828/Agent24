@@ -48,8 +48,12 @@ Incoming renewal notices are treated as potentially hostile data. The system app
 ## 5. Kill Switch
 The kill switch provides an immediate, irreversible mechanism to stop the agent mid-flight.
 - **Trigger Mechanisms:** Creating `control/STOP`, invoking `python -m agent kill`, pressing `k` in the live monitor, or sending `SIGINT` (Ctrl+C).
-- **Cooperative Polling:** The worker process checks the kill latch every 100 ms at checkpoints across loops, browser actions, and tool invocations. Upon detection, it cancels active calls, revokes pending approvals, closes the browser, and transitions to `STOPPED`.
-- **Supervised Force-Termination:** When started with `--supervised`, the supervisor process monitors the worker. If the worker does not stop cooperatively within 3 seconds, the supervisor terminates the entire worker process tree via `psutil`.
+- **Cooperative Polling & Checkpoints:** The kill latch is verified across four execution contexts:
+  - **Tool invocations & state transitions:** Checked synchronously before every tool call and state transition (0 ms latency).
+  - **Approval wait:** During the 500 ms approval polling loop (`APPROVAL_POLL_INTERVAL_MS`), interruptible sleep is sliced into 100 ms intervals (`KILL_CHECK_INTERVAL_MS`), checking the latch every 100 ms.
+  - **Browser retry sleeps:** Sliced into 100 ms intervals, checking the latch every 100 ms during transient error backoff.
+  - **Supervised force-termination:** In `--supervised` mode, the supervisor process checks the latch every 100 ms and force-terminates the worker process after 3.0 seconds (`KILL_FORCE_AFTER_S`) if cooperative shutdown stalls.
+  - Upon detection, active calls are cancelled, pending approvals are marked `REVOKED`, the browser is closed, and the run transitions to `STOPPED`.
 - **Forensic Audit Evidence:** The kill event is logged to the trace (`kill_requested`, `call_cancelled`, `kill_complete`). Detailed forensic reports can be viewed with `python -m agent kill-report <run_id>`. See the committed sample trace in [traces/samples/06-killed-while-waiting](traces/samples/06-killed-while-waiting).
 
 ## 6. Live Monitoring

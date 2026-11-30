@@ -256,6 +256,13 @@ Pipeline failures in terminal state `FAILED` report one of 8 standardized reason
 7. `BUDGET_EXCEEDED`: Step, time, or cost budget exceeded.
 8. `KILL_SWITCH`: Run aborted due to active kill latch.
 
+### Kill Switch Latch Latency
+The kill latch is verified across four distinct execution contexts:
+1. **Tool calls and state transitions:** Checked synchronously before every tool call and state change (0 ms latency).
+2. **Approval waiting:** While waiting for human approval, the 500 ms polling sleep (`APPROVAL_POLL_INTERVAL_MS`) is sliced into 100 ms intervals (`KILL_CHECK_INTERVAL_MS`), checking the latch every 100 ms.
+3. **Browser retry sleeps:** Sliced into 100 ms intervals, checking the latch every 100 ms during transient error backoff.
+4. **Supervisor force-termination:** In `--supervised` mode, the supervisor checks the latch every 100 ms and force-terminates the worker process after 3.0 seconds (`KILL_FORCE_AFTER_S`) if cooperative shutdown stalls.
+
 ## Out of Scope
 The system deliberately does not support:
 - Real payment processing, card transactions, or bank transfers.

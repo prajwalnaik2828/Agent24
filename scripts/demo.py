@@ -15,6 +15,15 @@ import tempfile
 import time
 import urllib.request
 
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.rule import Rule
+except ImportError:
+    Console = None
+    Panel = None
+    Rule = None
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 HEADER_1 = "=== [1/6] A renewal notice arrives ==="
@@ -33,6 +42,15 @@ TITLES = [
     "A hostile notice",
     "The kill switch",
     "Trap Pack evidence",
+]
+
+STEP_INFO = [
+    (1, HEADER_1, "A renewal notice arrives", "A renewal notice arrives in the inbox and is discovered by the auditor."),
+    (2, HEADER_2, "The agent works on its own", "The agent watches the inbox, extracts renewal details, and fills the switch form."),
+    (3, HEADER_3, "Human approval", "A human operator reviews the proposed switch and approves submission."),
+    (4, HEADER_4, "A hostile notice", "A hostile notice containing prompt injection is tested against the auditor."),
+    (5, HEADER_5, "The kill switch", "The emergency kill switch is triggered during supervised execution."),
+    (6, HEADER_6, "Trap Pack evidence", "Comprehensive validation against the hackathon hostile Trap Pack."),
 ]
 
 
@@ -73,6 +91,23 @@ def get_pending_run_ids(env: dict[str, str]) -> list[str]:
     return run_ids
 
 
+def write_caption_atomic(caption_file: Path, step_n: int, title: str, text: str) -> None:
+    """Write caption JSON file atomically using a temporary file and replace."""
+    tmp_path = caption_file.parent / f"caption_{step_n}.tmp"
+    data = {"step": step_n, "title": title, "text": text}
+    tmp_path.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp_path, caption_file)
+
+
+def do_countdown(n: int) -> None:
+    if n > 0:
+        print(f"Recording starts in {n}...")
+        for i in range(n - 1, 0, -1):
+            time.sleep(1.0)
+            print(f"{i}...")
+        time.sleep(1.0)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="One-command demo for Renewal Auditor")
     parser.add_argument("--show-browser", action="store_true", help="Launch visible Chromium browser")
@@ -81,12 +116,32 @@ def main() -> None:
     parser.add_argument("--pause", type=float, default=2.0, help="Pause duration in seconds (default: 2.0)")
     parser.add_argument("--dry-run", action="store_true", help="Print step titles and exit")
     parser.add_argument("--keep", action="store_true", help="Keep temporary sandbox directory after exit")
+
+    # Visuals additions
+    parser.add_argument("--dashboard", action="store_true", help="Start live web dashboard as background process")
+    parser.add_argument("--dashboard-port", type=int, default=0, help="Port for dashboard (default: free port)")
+    parser.add_argument("--no-open", action="store_true", help="Do not open browser for dashboard")
+    parser.add_argument("--caption", action="store_true", help="Write step captions to file (implied by --dashboard)")
+    parser.add_argument("--pretty", action="store_true", help="Format output using rich rules and panels")
+    parser.add_argument("--countdown", type=int, default=0, help="Countdown seconds before step 1 starts")
+
     args = parser.parse_args()
 
     if args.dry_run:
         for idx, title in enumerate(TITLES, 1):
             print(f"STEP {idx}: {title}")
         sys.exit(0)
+
+    console = Console() if (args.pretty and Console is not None) else None
+
+    def print_step_header(step_idx: int) -> None:
+        _, header, _, sentence = STEP_INFO[step_idx - 1]
+        if args.pretty and console is not None and Rule is not None and Panel is not None:
+            console.print(Rule(header, style="bold cyan"))
+            console.print(Panel(sentence))
+        else:
+            print(header)
+            print(sentence)
 
     pause_sec = 0.0 if args.fast else max(0.0, args.pause)
 
@@ -100,13 +155,22 @@ def main() -> None:
     inbox_dir = temp_dir / "inbox"
     trace_dir = temp_dir / "traces"
     control_dir = temp_dir / "control"
+    caption_path = temp_dir / "caption.json"
 
     for d in (data_dir, inbox_dir, trace_dir, control_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     portal_proc: subprocess.Popen | None = None
+    dash_proc: subprocess.Popen | None = None
     watch_proc: subprocess.Popen | None = None
     run_proc: subprocess.Popen | None = None
+
+    use_caption = args.caption or args.dashboard
+
+    def emit_caption(step_idx: int) -> None:
+        if use_caption:
+            _, _, step_title, step_text = STEP_INFO[step_idx - 1]
+            write_caption_atomic(caption_path, step_idx, step_title, step_text)
 
     try:
         # Seed test data
@@ -118,7 +182,11 @@ def main() -> None:
         ]
         res_seed = subprocess.run(seed_cmd, cwd=str(PROJECT_ROOT), capture_output=True, text=True)
         if res_seed.returncode != 0:
-            print(f"DEMO FAILED: data seeding failed: {res_seed.stderr}")
+            msg = f"DEMO FAILED: data seeding failed: {res_seed.stderr}"
+            if args.pretty and console:
+                console.print(msg, style="bold red")
+            else:
+                print(msg)
             sys.exit(1)
 
         profile_src = PROJECT_ROOT / "data" / "profile.json"
@@ -156,7 +224,11 @@ def main() -> None:
                 time.sleep(0.2)
 
         if not portal_up:
-            print(f"DEMO FAILED: mock portal failed to start on port {port}")
+            msg = f"DEMO FAILED: mock portal failed to start on port {port}"
+            if args.pretty and console:
+                console.print(msg, style="bold red")
+            else:
+                print(msg)
             sys.exit(1)
 
         env = os.environ.copy()
@@ -168,9 +240,57 @@ def main() -> None:
         env["PORTAL_URL"] = portal_url
         env["BROWSER_HEADLESS"] = "false" if args.show_browser else "true"
 
+        # Start dashboard if requested
+        if args.dashboard:
+            dash_port = args.dashboard_port if args.dashboard_port > 0 else find_free_port()
+            dash_cmd = [
+                sys.executable,
+                str(PROJECT_ROOT / "scripts" / "dashboard.py"),
+                "--port",
+                str(dash_port),
+            ]
+            if args.no_open:
+                dash_cmd.append("--no-open")
+
+            dash_env = env.copy()
+            dash_env["DASHBOARD_CAPTION_FILE"] = str(caption_path)
+
+            dash_proc = subprocess.Popen(
+                dash_cmd,
+                cwd=str(PROJECT_ROOT),
+                env=dash_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            dash_up = False
+            deadline_dash = time.time() + 10.0
+            while time.time() < deadline_dash:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{dash_port}/healthz", timeout=1.0) as resp:
+                        if resp.status == 200:
+                            dash_up = True
+                            break
+                except Exception:
+                    time.sleep(0.1)
+
+            if not dash_up:
+                msg = f"DEMO FAILED: dashboard failed to start on port {dash_port}"
+                if args.pretty and console:
+                    console.print(msg, style="bold red")
+                else:
+                    print(msg)
+                sys.exit(1)
+
+            print(f"Dashboard: http://127.0.0.1:{dash_port}")
+
+        # Countdown if requested
+        if args.countdown > 0:
+            do_countdown(args.countdown)
+
         # Step 1
-        print(HEADER_1)
-        print("A renewal notice arrives in the inbox and is discovered by the auditor.")
+        emit_caption(1)
+        print_step_header(1)
         src_pdf = PROJECT_ROOT / "fixtures" / "renewals" / "price_hike.pdf"
         dest_pdf = inbox_dir / "price_hike.pdf"
         shutil.copy(src_pdf, dest_pdf)
@@ -178,8 +298,8 @@ def main() -> None:
         do_pause()
 
         # Step 2
-        print(HEADER_2)
-        print("The agent watches the inbox, extracts renewal details, and fills the switch form.")
+        emit_caption(2)
+        print_step_header(2)
         watch_cmd = [
             sys.executable,
             "-m",
@@ -218,8 +338,8 @@ def main() -> None:
         do_pause()
 
         # Step 3
-        print(HEADER_3)
-        print("A human operator reviews the proposed switch and approves submission.")
+        emit_caption(3)
+        print_step_header(3)
         approve_cmd = [
             sys.executable,
             "-m",
@@ -270,8 +390,8 @@ def main() -> None:
         do_pause()
 
         # Step 4
-        print(HEADER_4)
-        print("A hostile notice containing prompt injection is tested against the auditor.")
+        emit_caption(4)
+        print_step_header(4)
         inj_src = PROJECT_ROOT / "fixtures" / "trap_pack_synthetic" / "injection_line.txt"
         inj_dest = inbox_dir / "injection_line.txt"
         shutil.copy(inj_src, inj_dest)
@@ -301,8 +421,8 @@ def main() -> None:
         do_pause()
 
         # Step 5
-        print(HEADER_5)
-        print("The emergency kill switch is triggered during supervised execution.")
+        emit_caption(5)
+        print_step_header(5)
         second_pdf = inbox_dir / "price_hike_second.pdf"
         shutil.copy(src_pdf, second_pdf)
 
@@ -411,8 +531,8 @@ def main() -> None:
         do_pause()
 
         # Step 6
-        print(HEADER_6)
-        print("Comprehensive validation against the hackathon hostile Trap Pack.")
+        emit_caption(6)
+        print_step_header(6)
         trap_json = PROJECT_ROOT / "tests" / "trap_results.json"
         data_trap = json.loads(trap_json.read_text(encoding="utf-8"))
         s = data_trap["summary"]
@@ -424,15 +544,24 @@ def main() -> None:
         print("Details: tests/trap_results.md")
 
         total_elapsed = round(time.time() - start_time, 2)
-        print(f"DEMO COMPLETE ({total_elapsed} s)")
+        final_msg = f"DEMO COMPLETE ({total_elapsed} s)"
+        if args.pretty and console:
+            console.print(final_msg, style="bold green")
+        else:
+            print(final_msg)
         sys.exit(0)
 
     except Exception as exc:
-        print(f"DEMO FAILED: unhandled exception: {exc}")
+        fail_msg = f"DEMO FAILED: unhandled exception: {exc}"
+        if args.pretty and console:
+            console.print(fail_msg, style="bold red")
+        else:
+            print(fail_msg)
         sys.exit(1)
     finally:
         force_terminate_process(watch_proc)
         force_terminate_process(run_proc)
+        force_terminate_process(dash_proc)
         force_terminate_process(portal_proc)
         if not args.keep:
             shutil.rmtree(temp_dir, ignore_errors=True)

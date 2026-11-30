@@ -98,6 +98,19 @@ Instead of approving, running `python -m agent deny <run_id>` in Terminal 3 mark
 **Kill Variant:**
 While the agent is waiting in `AWAIT_APPROVAL` or filling forms, running `python -m agent kill` immediately triggers the kill latch. Terminal 2 stops cooperatively within 100 ms, revokes the pending approval, terminates the browser, and exits with code 4.
 
+### Live demo dashboard
+For a read-only live web presentation of the audit flow:
+```bash
+python scripts/demo.py --dashboard --pretty
+```
+Options supported by `scripts/demo.py`:
+- `--dashboard`: Start the local read-only live web dashboard on port 5056 (or free port).
+- `--dashboard-port <port>`: Specify custom port for the dashboard server.
+- `--no-open`: Do not automatically open the browser on dashboard startup.
+- `--pretty`: Format terminal output using rich rules and panels.
+- `--countdown <N>`: Optional countdown seconds before step 1 begins.
+- `--caption`: Write atomic step captions to file for live dashboard display.
+
 ## Commands
 Every command supported by `python -m agent --help` is detailed below:
 

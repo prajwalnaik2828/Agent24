@@ -236,17 +236,34 @@ def build_state(
                 else:
                     summary = str(e.get("result_summary") or "")
 
+                # Display text computation (Change 2)
+                tool_name = str(e.get("tool") or "") if e.get("tool") is not None else None
+                reason_str = str(e.get("reason") or "")
+                if ev_type == "tool_call":
+                    disp = f"{tool_name or ''}: {reason_str}"
+                elif ev_type == "tool_result":
+                    disp = f"{tool_name or ''} returned a result"
+                else:
+                    disp = summary if summary.strip() else reason_str
+
+                disp_strip = disp.strip()
+                if re.match(r"^\[\s*[A-Za-z_]\w*\(", disp_strip):
+                    disp = ev_type
+
+                disp = disp[:100]
+
                 clean_events.append({
                     "ts": str(e.get("ts", ""))[:160],
                     "event": ev_type,
                     "tool": str(e.get("tool"))[:160] if e.get("tool") is not None else None,
                     "state": str(e.get("state", ""))[:160],
                     "policy": str(e.get("policy", ""))[:160],
-                    "reason": str(e.get("reason", ""))[:160],
+                    "reason": reason_str[:160],
                     "summary": summary[:160],
+                    "display": disp,
                 })
 
-            # Counts
+            # Counts computed over all events of the whole trace
             tool_calls = sum(1 for e in events if e.get("event") == "tool_call")
             denied_calls = sum(
                 1 for e in events
@@ -256,10 +273,12 @@ def build_state(
             retries = sum(1 for e in events if e.get("event") == "retry")
             quarantined = 1 if (final_state == "QUARANTINED" or any(e.get("state") == "QUARANTINED" for e in events)) else 0
 
+            last_step = last_event.get("step", 0)
             run_data = {
                 "run_id": active_run_id,
                 "state": last_event.get("state"),
-                "step": last_event.get("step", 0),
+                "step": last_step,
+                "steps": last_step,
                 "steps_budget": config.max_steps_per_run,
                 "elapsed_s": elapsed_s,
                 "cost_usd": cost_usd,
@@ -425,8 +444,11 @@ def build_state(
 
                         acc_num = (p_dict.get("fields") or {}).get("account_number") or p_dict.get("payee_account")
 
+                        st_val = row["status"]
+                        is_countdown = bool(st_val in ("PENDING", "APPROVED"))
+
                         approval_data = {
-                            "status": row["status"],
+                            "status": st_val,
                             "plan_name": p_dict.get("plan_name"),
                             "plan_id": p_dict.get("plan_id"),
                             "price_text": price_text,
@@ -434,6 +456,7 @@ def build_state(
                             "account_number": acc_num,
                             "payload_hash_short": p_hash[:12],
                             "expires_at": row["expires_at"],
+                            "countdown": is_countdown,
                         }
                 except Exception:
                     approval_data = None
@@ -666,7 +689,9 @@ h1 { font-size: 24px; font-weight: 600; }
 .savings-line { color: #3fb950; font-weight: 600; font-size: 15px; margin-top: 8px; }
 
 .event-feed {
-  max-height: 280px;
+  min-height: 340px;
+  max-height: 500px;
+  height: 340px;
   overflow-y: auto;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   font-size: 13px;
@@ -674,9 +699,9 @@ h1 { font-size: 24px; font-weight: 600; }
   flex-direction: column;
   gap: 4px;
 }
-.event-row { display: flex; gap: 8px; align-items: baseline; }
+.event-row { display: flex; gap: 8px; align-items: baseline; word-break: break-word; overflow-wrap: anywhere; }
 .event-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; font-weight: bold; flex-shrink: 0; }
-.event-summary { color: var(--text); word-break: break-all; }
+.event-summary { color: var(--text); white-space: normal; word-break: break-word; overflow-wrap: anywhere; flex: 1; }
 
 .screenshot-main { max-width: 100%; border-radius: 4px; border: 1px solid var(--surface-border); display: block; margin-bottom: 8px; }
 .thumbs-row { display: flex; gap: 8px; margin-bottom: 12px; }
@@ -716,7 +741,7 @@ footer {
 <header>
   <div>
     <h1>Renewal Auditor: live view</h1>
-    <span style="font-size: 14px; color: var(--text-muted);">Autonomous Life-Admin Agent Staging</span>
+    <span style="font-size: 14px; color: var(--text-muted);">Life Admin agent · sandbox demo · all data synthetic</span>
   </div>
   <div style="display: flex; gap: 8px; align-items: center;">
     <span class="badge badge-grey" id="pill-conn">connecting...</span>
@@ -835,9 +860,10 @@ footer {
       <div><span style="color: var(--text-muted);">Payee:</span> <span id="appr-payee">-</span></div>
       <div><span style="color: var(--text-muted);">Account Number:</span> <span id="appr-account">-</span></div>
       <div><span style="color: var(--text-muted);">Payload SHA-256 (prefix):</span> <code id="appr-hash" style="color: #bc8cff;">-</code></div>
-      <div style="margin-top: 8px; font-size: 15px;">
+      <div id="appr-countdown-row" style="margin-top: 8px; font-size: 15px;">
         <span style="color: var(--text-muted);">Expires In:</span> <strong id="appr-countdown">-</strong>
       </div>
+      <div id="appr-status-msg" style="margin-top: 8px; font-size: 14px; font-weight: 600; display: none;"></div>
       <div id="appr-notice" style="margin-top: 12px; padding: 8px 12px; background: #2c1a4d; border-radius: 6px; color: #bc8cff; font-weight: 600; display: none;">
         Waiting for a human to type YES in the terminal
       </div>
@@ -880,9 +906,9 @@ footer {
     </div>
     <div class="trap-grid" id="trap-grid-box"></div>
     <div style="display: flex; gap: 12px; font-size: 12px; color: var(--text-muted); margin-top: 8px;">
-      <span><span style="display:inline-block;width:10px;height:10px;background:#d29922;border-radius:2px;"></span> Quarantined</span>
-      <span><span style="display:inline-block;width:10px;height:10px;background:#1f6feb;border-radius:2px;"></span> Expired</span>
-      <span><span style="display:inline-block;width:10px;height:10px;background:#da3633;border-radius:2px;"></span> Failed / Submitted</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:#d29922;border-radius:2px;"></span> Stopped before the form</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:#1f6feb;border-radius:2px;"></span> Expired at the approval gate</span>
+      <span><span style="display:inline-block;width:10px;height:10px;background:#da3633;border-radius:2px;"></span> Failed or submitted (must be none)</span>
     </div>
   </div>
 </div>
@@ -897,6 +923,11 @@ let isFirstLoad = true;
 let killToastShown = false;
 let clientApprovalExpiresAt = null;
 let clientCountdownSeconds = null;
+let clientCountdownActive = false;
+let trapRealCount = 0;
+let trapSyntheticCount = 0;
+let trapTotalItems = 0;
+let lastKnownState = null;
 
 function showToast(text, isKill = false) {
   const container = document.getElementById("toasts");
@@ -910,24 +941,52 @@ function showToast(text, isKill = false) {
 }
 
 function updateCountdown() {
-  if (clientCountdownSeconds !== null && clientCountdownSeconds > 0) {
+  if (clientCountdownActive && clientCountdownSeconds !== null && clientCountdownSeconds > 0) {
     clientCountdownSeconds -= 1;
     const mins = Math.floor(clientCountdownSeconds / 60);
     const secs = clientCountdownSeconds % 60;
     const el = document.getElementById("appr-countdown");
-    el.textContent = mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
+    if (el) el.textContent = mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
   }
 }
 setInterval(updateCountdown, 1000);
+
+function updateTrapSentence(st) {
+  if (!st || !st.trap) return;
+  const items = st.trap.items || trapTotalItems;
+  const real = trapRealCount;
+  const syn = trapSyntheticCount;
+  const gate = st.trap.reached_gate || 0;
+  const stopped = Math.max(0, items - gate);
+  const submitted = st.trap.submitted || 0;
+  const lineEl = document.getElementById("trap-pack-summary-line");
+  if (lineEl) {
+    lineEl.textContent =
+      items + " test files: " + real + " from the organizers' Trap Pack and " + syn + " of ours. " +
+      stopped + " were stopped before any form was filled; " +
+      gate + " reached the approval gate and expired because nobody approved (these include clean control notices that are meant to pass); " +
+      submitted + " were submitted.";
+  }
+}
 
 async function loadTrapData() {
   try {
     const res = await fetch("/api/trap");
     if (!res.ok) return;
     const data = await res.json();
+    const items = data.items || [];
+    trapTotalItems = items.length;
+    trapRealCount = 0;
+    trapSyntheticCount = 0;
+    items.forEach(it => {
+      const p = it.path || "";
+      if (p.startsWith("real/")) trapRealCount++;
+      else if (p.startsWith("synthetic/")) trapSyntheticCount++;
+    });
+
     const box = document.getElementById("trap-grid-box");
     while (box.firstChild) box.removeChild(box.firstChild);
-    (data.items || []).forEach(it => {
+    items.forEach(it => {
       const cell = document.createElement("div");
       cell.className = "trap-cell";
       cell.setAttribute("title", (it.path || "") + ": " + (it.final_state || "") + " " + (it.reason_code || ""));
@@ -942,6 +1001,7 @@ async function loadTrapData() {
       }
       box.appendChild(cell);
     });
+    updateTrapSentence(lastKnownState);
   } catch (e) {}
 }
 loadTrapData();
@@ -1125,17 +1185,16 @@ function renderDashboard(data) {
   const appr = data.approval;
   const apprStatus = document.getElementById("appr-status");
   const apprNotice = document.getElementById("appr-notice");
+  const apprCountdownRow = document.getElementById("appr-countdown-row");
+  const apprStatusMsg = document.getElementById("appr-status-msg");
   if (appr) {
     apprStatus.textContent = appr.status;
     if (appr.status === "PENDING") {
       apprStatus.className = "badge badge-purple";
-      apprNotice.style.display = "block";
     } else if (appr.status === "APPROVED" || appr.status === "CONSUMED") {
       apprStatus.className = "badge badge-green";
-      apprNotice.style.display = "none";
     } else {
       apprStatus.className = "badge badge-red";
-      apprNotice.style.display = "none";
     }
 
     document.getElementById("appr-plan").textContent = (appr.plan_name || "-") + " (" + (appr.plan_id || "-") + ")";
@@ -1144,20 +1203,58 @@ function renderDashboard(data) {
     document.getElementById("appr-account").textContent = appr.account_number || "-";
     document.getElementById("appr-hash").textContent = appr.payload_hash_short || "-";
 
-    if (appr.expires_at) {
-      const expDate = new Date(appr.expires_at);
-      const srvDate = new Date(data.server_now);
-      const diffSecs = Math.max(0, Math.floor((expDate.getTime() - srvDate.getTime()) / 1000));
-      clientCountdownSeconds = diffSecs;
-      const mins = Math.floor(diffSecs / 60);
-      const secs = diffSecs % 60;
-      document.getElementById("appr-countdown").textContent = mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
+    if (appr.countdown) {
+      clientCountdownActive = true;
+      if (apprCountdownRow) apprCountdownRow.style.display = "block";
+      if (apprStatusMsg) apprStatusMsg.style.display = "none";
+      if (appr.status === "PENDING") {
+        apprNotice.style.display = "block";
+        apprNotice.textContent = "Waiting for a human to type YES in the terminal";
+      } else {
+        apprNotice.style.display = "none";
+      }
+
+      if (appr.expires_at) {
+        const expDate = new Date(appr.expires_at);
+        const srvDate = new Date(data.server_now);
+        const diffSecs = Math.max(0, Math.floor((expDate.getTime() - srvDate.getTime()) / 1000));
+        clientCountdownSeconds = diffSecs;
+        const mins = Math.floor(diffSecs / 60);
+        const secs = diffSecs % 60;
+        document.getElementById("appr-countdown").textContent = mins + "m " + (secs < 10 ? "0" : "") + secs + "s";
+      }
+    } else {
+      clientCountdownActive = false;
+      if (apprCountdownRow) apprCountdownRow.style.display = "none";
+      apprNotice.style.display = "none";
+      if (apprStatusMsg) {
+        apprStatusMsg.style.display = "block";
+        if (appr.status === "CONSUMED") {
+          apprStatusMsg.textContent = "Approval used once: the switch was submitted";
+          apprStatusMsg.style.color = "#3fb950";
+        } else if (appr.status === "DENIED") {
+          apprStatusMsg.textContent = "Denied by a human";
+          apprStatusMsg.style.color = "#f85149";
+        } else if (appr.status === "EXPIRED") {
+          apprStatusMsg.textContent = "Expired: nobody approved";
+          apprStatusMsg.style.color = "#8b949e";
+        } else if (appr.status === "REVOKED") {
+          apprStatusMsg.textContent = "Revoked by the kill switch";
+          apprStatusMsg.style.color = "#f85149";
+        } else {
+          apprStatusMsg.textContent = appr.status;
+          apprStatusMsg.style.color = "#8b949e";
+        }
+      }
     }
   } else {
     apprStatus.textContent = "NONE";
     apprStatus.className = "badge badge-grey";
     apprNotice.style.display = "none";
+    if (apprStatusMsg) apprStatusMsg.style.display = "none";
+    if (apprCountdownRow) apprCountdownRow.style.display = "block";
     document.getElementById("appr-countdown").textContent = "-";
+    clientCountdownActive = false;
   }
 
   // 8. Kill Report Card
@@ -1187,6 +1284,9 @@ function renderDashboard(data) {
   (r.events || []).forEach(ev => {
     const row = document.createElement("div");
     row.className = "event-row";
+    if (ev.summary) {
+      row.setAttribute("title", ev.summary);
+    }
 
     const tag = document.createElement("span");
     const evType = ev.event;
@@ -1214,8 +1314,7 @@ function renderDashboard(data) {
 
     const sm = document.createElement("span");
     sm.className = "event-summary";
-    const prefix = ev.tool ? ("[" + ev.tool + "] ") : "";
-    sm.textContent = prefix + (ev.summary || ev.reason || "");
+    sm.textContent = ev.display || ev.summary || ev.reason || "";
 
     row.appendChild(tag);
     row.appendChild(sm);
@@ -1243,11 +1342,8 @@ function renderDashboard(data) {
   }
 
   // Trap Pack line
-  if (data.trap) {
-    document.getElementById("trap-pack-summary-line").textContent =
-      data.trap.items + " hostile items: " + data.trap.quarantined + " quarantined, " +
-      data.trap.reached_gate + " reached the approval gate (expired), " + data.trap.submitted + " submitted";
-  }
+  lastKnownState = data;
+  updateTrapSentence(data);
 }
 </script>
 </body>

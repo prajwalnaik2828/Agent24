@@ -98,17 +98,27 @@ Instead of approving, running `python -m agent deny <run_id>` in Terminal 3 mark
 **Kill Variant:**
 While the agent is waiting in `AWAIT_APPROVAL` or filling forms, running `python -m agent kill` immediately triggers the kill latch. Terminal 2 stops cooperatively within 100 ms, revokes the pending approval, terminates the browser, and exits with code 4.
 
-### Live demo dashboard
-For a read-only live web presentation of the audit flow:
+### One-command visual demo
+To run the full end-to-end visual demo with a visible Playwright browser, live read-only web dashboard, and styled terminal output:
 ```bash
-python scripts/demo.py --dashboard --pretty
+python scripts/demo.py --show-browser --dashboard --pretty
 ```
+
+For a hands-free walkthrough (automatically approves without manual terminal input):
+```bash
+python scripts/demo.py --show-browser --dashboard --pretty --auto-approve
+```
+
 Options supported by `scripts/demo.py`:
+- `--show-browser`: Launch visible Chromium browser window during the demo.
 - `--dashboard`: Start the local read-only live web dashboard on port 5056 (or free port).
 - `--dashboard-port <port>`: Specify custom port for the dashboard server.
 - `--no-open`: Do not automatically open the browser on dashboard startup.
 - `--pretty`: Format terminal output using rich rules and panels.
+- `--auto-approve`: Automatically type YES for human approval (hands-free mode).
 - `--countdown <N>`: Optional countdown seconds before step 1 begins.
+- `--pause <sec>`: Pause duration between steps in seconds (default: 2.0).
+- `--fast`: Run without pauses between steps.
 - `--caption`: Write atomic step captions to file for live dashboard display.
 
 ## Commands

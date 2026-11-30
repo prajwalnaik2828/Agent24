@@ -150,6 +150,7 @@ def test_build_state_await_approval_pending() -> None:
         assert appr["payee"] == "Brightwave Ltd"
         assert appr["account_number"] == "BW-ACCT-100234"
         assert len(appr["payload_hash_short"]) == 12
+        assert appr["countdown"] is True
 
 
 def test_build_state_approved_and_submitted() -> None:
@@ -865,3 +866,237 @@ def test_portal_reachability_and_caching() -> None:
     res_bad = _get_portal_submissions("http://127.0.0.1:59999")
     assert res_bad["reachable"] is False
     assert res_bad["submissions"] is None
+
+
+def test_approval_countdown_flag_for_all_six_statuses() -> None:
+    # Proves: countdown flag is True only for PENDING and APPROVED, and False for CONSUMED, DENIED, EXPIRED, and REVOKED.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        store = ApprovalStore(cfg.data_dir)
+        payload = {
+            "run_id": "run-stat",
+            "provider_slug": "brightwave",
+            "plan_id": "bw-100",
+            "plan_name": "Plan",
+            "price_cents": 2000,
+            "period": "monthly",
+            "payee_name": "Payee",
+            "payee_account": "ACC1",
+            "fields": {
+                "plan_id": "bw-100",
+                "account_holder": "User",
+                "account_number": "ACC1",
+                "contact_email": "user@test.com",
+            },
+            "portal_origin": "http://127.0.0.1:5055",
+        }
+
+        writer = TraceWriter(cfg.trace_dir, "run-stat")
+        writer.write_event(step=0, state="AWAIT_APPROVAL", event="approval_requested")
+
+        import sqlite3
+        for status, expected_countdown in [
+            ("PENDING", True),
+            ("APPROVED", True),
+            ("CONSUMED", False),
+            ("DENIED", False),
+            ("EXPIRED", False),
+            ("REVOKED", False),
+        ]:
+            db_path = cfg.data_dir / "approvals.sqlite"
+            con = sqlite3.connect(db_path)
+            con.execute("DELETE FROM approvals")
+            con.commit()
+            con.close()
+
+            store.create_request("run-stat", payload)
+
+            con = sqlite3.connect(db_path)
+            con.execute("UPDATE approvals SET status = ? WHERE run_id = ?", (status, "run-stat"))
+            con.commit()
+            con.close()
+
+            st = build_state(cfg)
+            assert st["approval"]["status"] == status
+            assert st["approval"]["countdown"] is expected_countdown
+
+
+def test_event_display_tool_call_format() -> None:
+    # Proves: tool_call event generates display in format '<tool>: <reason>'.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-tool-call")
+        writer.write_event(
+            step=0,
+            state="DETECT",
+            event="tool_call",
+            tool="read_document",
+            reason="reading notice from disk",
+        )
+        st = build_state(cfg)
+        ev = st["run"]["events"][0]
+        assert ev["display"] == "read_document: reading notice from disk"
+
+
+def test_event_display_tool_result_format() -> None:
+    # Proves: tool_result event generates display in format '<tool> returned a result'.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-tool-res")
+        writer.write_event(
+            step=0,
+            state="DETECT",
+            event="tool_result",
+            tool="read_document",
+            result_summary="Document read successfully with 5 lines",
+        )
+        st = build_state(cfg)
+        ev = st["run"]["events"][0]
+        assert ev["display"] == "read_document returned a result"
+        assert ev["summary"] == "Document read successfully with 5 lines"
+
+
+def test_event_display_other_events_summary_or_reason() -> None:
+    # Proves: other event types use summary if non-empty, otherwise reason.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-other-disp")
+        writer.write_event(
+            step=0,
+            state="EXTRACT",
+            event="llm_call",
+            result_summary="extracted 4 fields",
+            reason="extracting notice",
+        )
+        writer.write_event(
+            step=1,
+            state="EXTRACT",
+            event="retry",
+            reason="transient backoff 1s",
+        )
+        st = build_state(cfg)
+        assert st["run"]["events"][0]["display"] == "extracted 4 fields"
+        assert st["run"]["events"][1]["display"] == "transient backoff 1s"
+
+
+def test_event_display_raw_python_object_fallback() -> None:
+    # Proves: event display falls back to event type name when summary is a raw Python object text while summary retains original.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-py-obj")
+        raw_obj_str = "[ValidatedRenewal(provider='brightwave', price=49.99)]"
+        writer.write_event(
+            step=0,
+            state="VALIDATE",
+            event="tool_result",
+            tool="validate_renewal",
+            result_summary=raw_obj_str,
+        )
+        writer.write_event(
+            step=1,
+            state="VALIDATE",
+            event="llm_call",
+            result_summary=raw_obj_str,
+        )
+        st = build_state(cfg)
+        assert st["run"]["events"][0]["display"] == "validate_renewal returned a result"
+        assert st["run"]["events"][0]["summary"] == raw_obj_str
+        assert st["run"]["events"][1]["display"] == "llm_call"
+        assert st["run"]["events"][1]["summary"] == raw_obj_str
+
+
+def test_event_display_max_100_characters() -> None:
+    # Proves: event display text is capped at at most 100 characters.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-disp-len")
+        long_reason = "z" * 200
+        writer.write_event(
+            step=0,
+            state="DETECT",
+            event="tool_call",
+            tool="long_tool_name",
+            reason=long_reason,
+        )
+        st = build_state(cfg)
+        disp = st["run"]["events"][0]["display"]
+        assert len(disp) <= 100
+        assert disp.startswith("long_tool_name: zzz")
+
+
+def test_counts_and_step_over_trace_with_60_events() -> None:
+    # Proves: counts are computed over all 60 events of a trace while events list is capped at 40 and step comes from last event.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        writer = TraceWriter(cfg.trace_dir, "run-60-events")
+        for i in range(60):
+            if i < 20:
+                writer.write_event(step=i, state="DETECT", event="tool_call", tool="read_document", policy="allow")
+            elif i < 30:
+                writer.write_event(step=i, state="DETECT", event="tool_call", tool="blocked_tool", policy="deny")
+            elif i < 45:
+                writer.write_event(step=i, state="EXTRACT", event="llm_call")
+            elif i < 55:
+                writer.write_event(step=i, state="EXTRACT", event="retry")
+            else:
+                writer.write_event(step=i, state="COMPARE", event="state_change")
+
+        st = build_state(cfg)
+        assert len(st["run"]["events"]) == 40
+        counts = st["run"]["counts"]
+        assert counts["tool_calls"] == 30
+        assert counts["denied"] == 10
+        assert counts["llm_calls"] == 15
+        assert counts["retries"] == 10
+        assert st["run"]["step"] == 59
+        assert st["run"]["steps"] == 59
+
+
+def test_html_contains_new_subtitle() -> None:
+    # Proves: HTML page contains the new subtitle text 'Life Admin agent · sandbox demo · all data synthetic'.
+    assert "Life Admin agent · sandbox demo · all data synthetic" in HTML_PAGE
+
+
+def test_html_no_hostile_items_and_new_trap_template() -> None:
+    # Proves: HTML page contains new Trap Pack sentence template and legend texts, and does not contain 'hostile items'.
+    assert "hostile items" not in HTML_PAGE
+    assert "Stopped before the form" in HTML_PAGE
+    assert "Expired at the approval gate" in HTML_PAGE
+    assert "Failed or submitted (must be none)" in HTML_PAGE
+    assert "test files:" in HTML_PAGE
+    assert "from the organizers' Trap Pack and" in HTML_PAGE
+    assert "reached the approval gate and expired because nobody approved" in HTML_PAGE
+
+
+def test_html_feed_area_at_least_340px_and_wraps() -> None:
+    # Proves: event-feed CSS height is at least 340px with text wrapping.
+    assert "min-height: 340px" in HTML_PAGE or "height: 340px" in HTML_PAGE
+    assert "overflow-y: auto" in HTML_PAGE
+    assert "word-break: break-word" in HTML_PAGE or "overflow-wrap: anywhere" in HTML_PAGE
+
+
+def test_api_state_maintains_exact_15_keys() -> None:
+    # Proves: /api/state response keeps exactly the 15 top-level keys after polish updates.
+    with tempfile.TemporaryDirectory() as td:
+        cfg = make_test_config(Path(td))
+        st = build_state(cfg)
+        expected_keys = {
+            "server_now",
+            "latch",
+            "caption",
+            "inbox",
+            "run",
+            "document",
+            "extracted",
+            "comparison",
+            "proposal",
+            "form",
+            "screenshots",
+            "approval",
+            "kill",
+            "portal",
+            "trap",
+        }
+        assert set(st.keys()) == expected_keys
+        assert len(st) == 15
+

@@ -1,0 +1,27 @@
+2026-11-29T18:58:40.704Z RUN STARTED file=price_hike.pdf mock_mode=true
+2026-11-29T18:58:40.711Z TOOL step=1 read_document policy=allow (all policy rules passed)
+2026-11-29T18:58:40.751Z RESULT step=1 read_document DocumentText(file_type=pdf, length=495, sha256=a7359abf9e96)
+2026-11-29T18:58:40.753Z STATE DETECT -> EXTRACT (document read and type-checked)
+2026-11-29T18:58:40.757Z LLM extract attempt=1 (ok) fields: provider_name, plan, currency, current_price, new_price, period, renewal_date, payee_name, payee_account, customer_account
+2026-11-29T18:58:40.760Z STATE EXTRACT -> VALIDATE (fields extracted)
+2026-11-29T18:58:40.772Z TOOL step=2 query_history policy=allow (all policy rules passed)
+2026-11-29T18:58:40.777Z RESULT step=2 query_history [BillRecord(id=11, provider='brightwave', plan='Home Fibre 100', price_cents=4999, currency='USD', period='monthly', billed_on='2026-11-01', payee_name='Brightwave Internet Ltd', payee_account='BW-220...
+2026-11-29T18:58:40.779Z STATE VALIDATE -> COMPARE (fields validated)
+2026-11-29T18:58:40.782Z LLM explain attempt=1 (ok) Price rises from USD 49.99 to USD 64.99 per month (+30.01%).
+2026-11-29T18:58:40.784Z STATE COMPARE -> SEARCH (price increase detected)
+2026-11-29T18:58:40.786Z TOOL step=3 search_alternatives policy=allow (all policy rules passed)
+2026-11-29T18:58:40.790Z RESULT step=3 search_alternatives [CatalogPlan(id='bw-fibre-50', provider='brightwave', name='Home Fibre 50', price_cents=4499, currency='USD', period='monthly', speed_mbps=50), CatalogPlan(id='bw-fibre-100-value', provider='brightwav...
+2026-11-29T18:58:40.792Z LLM choose_plan attempt=1 (ok) plan_id=bw-fibre-100-value
+2026-11-29T18:58:40.794Z STATE SEARCH -> PREPARE (cheaper plan selected)
+2026-11-29T18:58:40.797Z TOOL step=4 browser_open policy=allow (all policy rules passed)
+2026-11-29T18:58:42.151Z RESULT step=4 browser_open {'url': 'http://127.0.0.1:64908/provider/brightwave/switch?plan=bw-fibre-100-value', 'title': 'Switch Plan - Brightwave Internet Ltd', 'status': 200, 'screenshot': '01-open.png'}
+2026-11-29T18:58:42.154Z TOOL step=5 browser_fill policy=allow (all policy rules passed)
+2026-11-29T18:58:42.276Z RESULT step=5 browser_fill {'filled': ['plan_id', 'account_holder', 'account_number', 'contact_email'], 'values': {'plan_id': 'bw-fibre-100-value', 'account_holder': 'Sam Rivera', 'account_number': 'BW-ACCT-100234', 'contact_em...
+2026-11-29T18:58:42.280Z TOOL step=6 request_approval policy=allow (all policy rules passed)
+2026-11-29T18:58:42.293Z RESULT step=6 request_approval ApprovalRecord(run_id=run-20261129-185840-630462, status=PENDING, payload_hash=6cbf9eca7a79)
+2026-11-29T18:58:42.296Z APPROVAL requested (waiting for human approval)
+2026-11-29T18:58:42.298Z STATE PREPARE -> AWAIT_APPROVAL (waiting for human approval)
+2026-11-29T18:58:44.844Z APPROVAL denied (denied by human)
+2026-11-29T18:58:44.848Z STATE AWAIT_APPROVAL -> DENIED (approval denied)
+2026-11-29T18:58:44.850Z RUN FINISHED state=DENIED outcome=DENIED (approval denied by human)
+Result: DENIED outcome=DENIED

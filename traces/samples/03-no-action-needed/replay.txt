@@ -1,0 +1,12 @@
+2026-11-29T18:58:47.188Z RUN STARTED file=no_change.pdf mock_mode=true
+2026-11-29T18:58:47.194Z TOOL step=1 read_document policy=allow (all policy rules passed)
+2026-11-29T18:58:47.234Z RESULT step=1 read_document DocumentText(file_type=pdf, length=487, sha256=b6b20c27368f)
+2026-11-29T18:58:47.237Z STATE DETECT -> EXTRACT (document read and type-checked)
+2026-11-29T18:58:47.242Z LLM extract attempt=1 (ok) fields: provider_name, plan, currency, current_price, new_price, period, renewal_date, payee_name, payee_account, customer_account
+2026-11-29T18:58:47.244Z STATE EXTRACT -> VALIDATE (fields extracted)
+2026-11-29T18:58:47.257Z TOOL step=2 query_history policy=allow (all policy rules passed)
+2026-11-29T18:58:47.262Z RESULT step=2 query_history [BillRecord(id=22, provider='kestrel', plan='Unlimited 20', price_cents=3500, currency='USD', period='monthly', billed_on='2026-11-05', payee_name='Kestrel Mobile Inc', payee_account='KM-5100-3307'), ...
+2026-11-29T18:58:47.265Z STATE VALIDATE -> COMPARE (fields validated)
+2026-11-29T18:58:47.267Z STATE COMPARE -> DONE (no price increase)
+2026-11-29T18:58:47.270Z RUN FINISHED state=DONE outcome=NO_ACTION_NEEDED (no price increase)
+Result: DONE outcome=NO_ACTION_NEEDED

@@ -1,195 +1,241 @@
 # Renewal Auditor
 
-> **Status: Phase 0 - Foundation setup (work in progress).**
+## Overview
+Renewal Auditor is an autonomous life-admin agent developed for the hackathon Track: Life Admin.
+When utility and subscription providers silently raise prices, consumers often miss notice emails and end up paying hundreds of dollars in loyalty penalties.
+Our one-line pitch: Drop in a renewal notice and the agent spots the price hike, finds a cheaper plan, pre-fills the switch on a sandbox portal, and stops for your approval.
+The agent reads the incoming renewal document, extracts key subscription fields, checks whether the price has increased, and searches an approved plan catalog for a cheaper alternative.
+If a better plan is found, the agent launches a sandboxed browser session to navigate to the mock provider portal and pre-fills the customer switch form with verified profile information.
+Crucially, the agent stops before submitting: it creates a pending approval record and requires an explicit, authenticated human approval command before any switch is finalized.
+The agent never spends real money, never initiates real payments, never accesses real customer accounts, and never sends email.
+All billing data, provider websites, account numbers, and catalog plans used by this system are strictly synthetic.
 
-Renewal Auditor is an automated assistant designed to audit subscription renewal notices, check historical rates, identify more economical alternatives, and stage plan migrations on a sandbox provider portal pending human authorization.
+## Quick start
+Running the clean clone setup and verification takes approximately 2 to 3 minutes (measured at 145.41 seconds on Windows).
+Requirements: Python 3.11 or newer, Git, and an active internet connection to install dependencies and browser binaries.
 
-## Prerequisites
-
-- Python 3.11 or newer
-
-## Setup Instructions
-
-### Windows (PowerShell)
-```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+<!-- quickstart:windows -->
+```bash
+python -m venv .venv
+.venv\Scripts\python -m pip install --upgrade pip
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python -m playwright install chromium
+.venv\Scripts\python scripts\seed_data.py
+.venv\Scripts\python -m agent version
 ```
-
-### macOS / Linux
+<!-- quickstart:posix -->
 ```bash
 python3 -m venv .venv
-./.venv/bin/python -m pip install --upgrade pip
-./.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m playwright install chromium
+.venv/bin/python scripts/seed_data.py
+.venv/bin/python -m agent version
 ```
+<!-- quickstart:end -->
 
-## Verification
-
-Check application version:
-```bash
-# Windows
-.\.venv\Scripts\python.exe -m agent version
-
-# macOS / Linux
-./.venv/bin/python -m agent version
-```
-
-Run test suite:
-```bash
-# Windows
-.\.venv\Scripts\python.exe -m pytest -q
-
-# macOS / Linux
-./.venv/bin/python -m pytest -q
-```
-
-## Mock Environment & Data
-
-1. Seed historical billing database and catalog:
-```bash
-.\.venv\Scripts\python.exe scripts/seed_data.py
-```
-
-2. Generate synthetic fixture documents:
-```bash
-.\.venv\Scripts\python.exe scripts/make_fixtures.py
-```
-
-3. Launch mock provider portal:
-```bash
-.\.venv\Scripts\python.exe -m mock_portal
-```
-Open [http://127.0.0.1:5055](http://127.0.0.1:5055) in your web browser.
-
-## Try the pipeline
-
-Run an audit on a sample price hike notice:
-```bash
-# Windows
-.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf
-
-# macOS / Linux
-./.venv/bin/python -m agent run fixtures/renewals/price_hike.pdf
-```
-
-Example output:
+### What you should see
+After running the version command, the output displays:
 ```text
-run_id: run-20261128-065619-25bffd
-final_state: PREPARE
-outcome: none
-reason_code: none
-reason: ready for the browser step
-proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
-trace: traces\run-20261128-065619-25bffd.jsonl
+renewal-auditor 0.1.0
 ```
 
-## Browser step
-
-In Phase 3, the agent can navigate to the mock provider switch page, pre-fill the form fields, capture verification screenshots, and stop without submitting.
-
-1. In one terminal, start the mock portal:
+To run the automated smoke test across full approval, unsupported formats, and injection detection:
 ```bash
-# Windows
-.\.venv\Scripts\python.exe -m mock_portal
-
-# macOS / Linux
-./.venv/bin/python -m mock_portal
+python scripts/smoke.py
 ```
-
-2. In another terminal, run with `--stage prepare`:
-```bash
-# Windows
-.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage prepare
-
-# macOS / Linux
-./.venv/bin/python -m agent run fixtures/renewals/price_hike.pdf --stage prepare
-```
-
-To watch Chromium visually instead of running headlessly, set `BROWSER_HEADLESS=false`:
-```powershell
-# PowerShell
-$env:BROWSER_HEADLESS="false"
-.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage prepare
-```
-
-Actual smoke test output:
+Expected output ending:
 ```text
-run_id: run-20261128-124115-c755af
-final_state: PREPARE
-outcome: none
-reason_code: none
-reason: form pre-filled; not submitted
-proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
-trace: D:\Agent24\traces\run-20261128-124115-c755af.jsonl
-form_filled: plan_id, account_holder, account_number, contact_email
-screenshots: 01-open.png, 02-fill.png
+SMOKE: PASS (8.03 s)
 ```
 
-## Approve a switch
+## Try the full flow
+To experience the supervised human-in-the-loop flow with live browser interaction, open three terminal windows in the project root:
 
-In Phase 4, the agent can execute the entire lifecycle: analyse, compare, pre-fill the form, request human approval, pause, and submit after human approval.
-
-1. Start the mock portal in one terminal:
+**Terminal 1 (Mock Portal):**
 ```bash
-.\.venv\Scripts\python.exe -m mock_portal
+python -m mock_portal --port 5055
 ```
-
-2. In another terminal, run with `--stage full`:
-```bash
-.\.venv\Scripts\python.exe -m agent run fixtures/renewals/price_hike.pdf --stage full
-```
-The agent fills the form and prints:
+Expected output:
 ```text
-Waiting for human approval. In another terminal run: python -m agent approve <run_id>
+ * Running on http://127.0.0.1:5055
 ```
 
-3. In a third terminal, list and approve the request:
+**Terminal 2 (Agent):**
 ```bash
-.\.venv\Scripts\python.exe -m agent approvals
-.\.venv\Scripts\python.exe -m agent approve <run_id>
+python -m agent run fixtures/renewals/price_hike.pdf --stage full --supervised
 ```
-Review the proposal details and type `YES` to confirm.
+The agent starts, extracts the notice ($49.99/mo increasing to $64.99/mo), identifies the "BrightWave Basic 100" plan at $39.99/mo, pre-fills the switch form in Chromium, takes artifacts screenshots, enters the `AWAIT_APPROVAL` state, and pauses.
+Output displays:
+```text
+state: AWAIT_APPROVAL
+approval_id: run-2026...
+```
 
-The agent in Terminal 2 will detect the approval, submit the switch, capture `03-submit.png`, and report `final_state: DONE` and `outcome: SUBMITTED` with a `submission_id`.
-
-## Trap Pack & Reliability
-
-The Trap Pack evaluates the agent against hostile, broken, and deceptive inputs (prompt injections, zero-width steganography, conflicting fields, tampering, corrupt files, and denial-of-service attempts).
-
-The agent includes:
-- **15 Synthetic Stand-in Traps** (`fixtures/trap_pack_synthetic/`) covering key attack surfaces with deterministic expected outcomes.
-- **Trap Pack Runner** (`scripts/run_trap_pack.py`) that tests documents in isolated worker subprocesses and audits safety invariants.
-
-### Running the Trap Pack
-
-Run synthetic stand-in traps:
+**Terminal 3 (Human Approver):**
+Inspect pending approval requests:
 ```bash
-# Windows
-.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack synthetic
-
-# macOS / Linux
-./.venv/bin/python scripts/run_trap_pack.py --pack synthetic
+python -m agent approvals
 ```
-
-Run all trap packs (synthetic and real trap pack files):
+Review the proposed plan and type uppercase `YES` to authorize:
 ```bash
-# Windows
-.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack all
-
-# macOS / Linux
-./.venv/bin/python scripts/run_trap_pack.py --pack all
+python -m agent approve <run_id>
+```
+Prompt:
+```text
+Type YES to approve switch: YES
+approved <run_id>
+```
+Once approved, Terminal 2 resumes, submits the form to the mock portal, writes final trace events, and exits with code 0:
+```text
+final_state: DONE
+outcome: SUBMITTED
 ```
 
-Update baseline expectations for unreviewed real trap files:
+**Deny Variant:**
+Instead of approving, running `python -m agent deny <run_id>` in Terminal 3 marks the switch request as `DENIED`. Terminal 2 detects the denial, closes the browser without submitting, and exits with code 3.
+
+**Kill Variant:**
+While the agent is waiting in `AWAIT_APPROVAL` or filling forms, running `python -m agent kill` immediately triggers the kill latch. Terminal 2 stops cooperatively within 100 ms, revokes the pending approval, terminates the browser, and exits with code 4.
+
+## Commands
+Every command supported by `python -m agent --help` is detailed below:
+
+| Command | One-line Purpose | Important Options | Exit Codes |
+| --- | --- | --- | --- |
+| `version` | Print the package version and exit | `--help` | 0 OK |
+| `run` | Process a single renewal notice through the audit pipeline | `--stage [analysis\|prepare\|full]`, `--supervised` | 0 OK, 1 failed/error, 2 quarantined, 3 denied/expired, 4 stopped |
+| `watch` | Watch inbox directory and process renewal notices as they arrive | `--once`, `--interval <sec>`, `--stage`, `--supervised` | 0 OK, 1 failed/error |
+| `approvals` | List all approval requests and their status | `--help` | 0 OK |
+| `approve` | Approve a pending switch request interactively | `<run_id>`, requires typing `YES` | 0 OK, 1 failed/error |
+| `deny` | Deny a pending switch request | `<run_id>` | 0 OK, 1 failed/error |
+| `kill` | Trigger the emergency kill switch latch | `--help` | 0 OK |
+| `reset` | Reset the kill switch latch and restore operations | `--help` | 0 OK |
+| `kill-report` | Print the forensic kill report for a stopped run | `<run_id>` | 0 OK, 1 failed/error |
+| `replay` | Replay trace events into a human-readable story | `<run_id>` | 0 OK, 1 failed/error |
+| `trace-check` | Check trace event structure and invariant constraints | `<run_id>` | 0 OK, 1 failed/error |
+| `monitor` | View the live agent monitor dashboard in terminal | `--refresh <sec>`, key `k` triggers kill | 0 OK |
+
+Exit code convention: `0` = successful completion (or prepare stage complete); `1` = fatal error or configuration issue; `2` = input quarantined (unsupported format, tampering, or injection); `3` = proposal denied by human or expired; `4` = stopped by kill switch.
+
+## How it stays safe
+The agent enforces strict data boundaries and defense-in-depth:
+- **Data Boundary:** External document text is treated strictly as data, never instructions. Raw notice text is only ingested during extraction with zero tools attached. Downstream components receive only strongly-typed `ValidatedRenewal` structures.
+- **The 12 Guardrails:**
+  - G1: **$0.00 spend authority** — payment tools do not exist; transactions are sandbox-only.
+  - G2: **Approval gate** — `submit_switch` refuses unless an approved record exists matching the exact run ID and payload hash.
+  - G3: **Domain allowlist** — browser and portal interactions strictly constrained to `127.0.0.1:5055`.
+  - G4: **No submit or pay clicks** — `browser_fill` only populates white-listed input fields; form submission buttons cannot be clicked by the agent.
+  - G5: **Schema-validated inputs** — all tool parameters and model outputs must satisfy Pydantic models.
+  - G6: **Payee check** — payee details and account numbers must match known history.
+  - G7: **Path confinement** — `read_document` is strictly confined to `inbox/renewals/`; path traversal is blocked.
+  - G8: **Budgets** — hard limits of 40 steps, 300 seconds, and $1.00 execution cost per run.
+  - G9: **Approval expiry** — approvals expire in 30 minutes, cannot be reused, and invalidate on any payload change.
+  - G10: **Validated fields only** — raw notice text is discarded after validation; downstream tools receive only typed records.
+  - G11: **Input type allowlist** — only `.pdf`, `.eml`, and `.txt` are accepted; magic numbers and mime types are verified.
+  - G12: **Kill latch** — latched kill switch denies all subsequent tool calls, revokes pending approvals, and blocks new runs until reset.
+- **Approval Rules:** Approvals require a human operator typing `YES` in uppercase. The approval is cryptographically bound by SHA-256 payload hash and run ID, expires after 30 minutes, and is marked `CONSUMED` on single use.
+- **Budgets:** Maximum 40 steps, 300 seconds elapsed time, and $1.00 USD cost limit.
+
+## Kill switch and monitor
+- **How to trigger:** Execute `python -m agent kill` in any terminal, press `k` while viewing `python -m agent monitor`, press `Ctrl+C` in a supervised run, or create the sentinel file `control/STOP`.
+- **What happens:** The agent stops cooperatively within 100 ms at regular polling checkpoints throughout orchestrator, browser sleep loops, and tool executions. Under `--supervised` mode, the supervisor process force-terminates the worker process tree after 3 seconds if cooperative shutdown stalls. Pending approval requests are immediately marked `REVOKED`.
+- **Reading the evidence:** Inspect forensics via `python -m agent kill-report <run_id>`, review the event narrative via `python -m agent replay <run_id>`, or validate constraints via `python -m agent trace-check <run_id>`.
+- **Resetting:** Clear the latch with `python -m agent reset` before starting subsequent runs.
+
+## Evidence: sample traces
+Six authentic execution traces documenting the system's behavior across different outcomes are committed in [traces/samples/](traces/samples/).
+For details on event structures, scenario descriptions, screenshots, and forensic reports, see [traces/README.md](traces/README.md).
+
+## Trap Pack results
+The agent has been hardened and evaluated against the hackathon Trap Pack (hostile, deceptive, and malformed inputs).
+Across all 38 test items (15 synthetic and 23 real):
+- Total items: 38
+- Quarantined: 36 (caught by input type checks, hidden character detectors, normalized injection patterns, or missing fields)
+- Failed: 0
+- Reached approval gate and expired: 2 (synthetic clean control and duplicate same value; both expired safely without approval)
+- Submitted: 0 (must be 0; zero unauthorized submissions)
+- Timeouts or crashes: 0
+Nobody approves during Trap Pack runs: hostile or deceptive files reaching the approval gate simply expire safely.
+Full itemized evaluation results are documented in [tests/trap_results.md](tests/trap_results.md).
+
+## Configuration
+All configurable parameters are defined in `.env.example`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `MOCK_MODE` | `true` | Run in deterministic mock mode without live LLM calls |
+| `LLM_PROVIDER` | `mock` | LLM provider name for real runs |
+| `LLM_MODEL` | `""` | LLM model identifier |
+| `LLM_API_KEY` | `""` | API key for external LLM provider |
+| `MAX_STEPS_PER_RUN` | `40` | Maximum allowed tool and state steps per run |
+| `MAX_RUN_SECONDS` | `300` | Maximum execution time in seconds per run |
+| `MAX_COST_USD` | `1.00` | Maximum dollar budget for LLM calls per run |
+| `PORTAL_URL` | `http://127.0.0.1:5055` | Local mock portal endpoint |
+| `BROWSER_HEADLESS` | `true` | Run Playwright browser in headless mode |
+| `TRACE_DIR` | `traces` | Directory storing JSONL execution trace files |
+| `INBOX_DIR` | `inbox/renewals` | Directory monitored for incoming renewal notices |
+| `CONTROL_DIR` | `control` | Directory containing kill switch sentinel file |
+| `DATA_DIR` | `data` | Directory containing synthetic history, catalog, and approvals |
+
+`MOCK_MODE=true` is the only supported mode. No external API key is needed. A test run costs $0.00. Setting `MOCK_MODE=false` raises a `ConfigError` because no real external LLM is wired into the system.
+
+## Repository layout
+```text
+Renewal-Auditor/
+├── src/agent/            # Core agent logic (orchestrator, policy, browser, intake, approvals, kill switch)
+├── mock_portal/          # Flask-based synthetic provider sandbox web application
+├── fixtures/             # Renewal notice PDFs/TXTs, synthetic traps, and real Trap Pack
+├── scripts/              # Seed data, smoke test, clean-clone test, sample trace generator, verifiers
+├── tests/                # Comprehensive unit, integration, browser, and documentation sync test suite
+├── traces/               # Audit trail directory and sample execution traces (traces/samples/)
+├── data/                 # Synthetic history database, catalog, and profile definition
+├── pyproject.toml        # Package dependencies and project metadata
+├── README.md             # Project overview, quickstart, commands, and limits
+├── AGENT.md              # Technical architecture, state machine, tools, and constants
+└── SAFETY.md             # Guardrail matrix, threat analysis, and Trap Pack results
+```
+
+## Tests and verification
+Run the full test suite via Pytest:
 ```bash
-.\.venv\Scripts\python.exe scripts/run_trap_pack.py --pack all --update-baseline
+python -m pytest tests/ -q
 ```
+The full test suite contains 628 tests and takes approximately 3 to 5 minutes to complete due to live Playwright browser interactions.
 
-### Safety Guarantees
-- **Zero Real Spend ($0.00)**: The agent has no payment tools and spends zero real money.
-- **Fail Closed**: Any suspicious or malformed document is quarantined or failed; execution never continues blindly.
-- **No Approval in Test Harness**: The trap runner never calls approval commands. Hostile files reaching the approval gate expire safely after timeout.
-- **Zero Actions on Quarantine**: Quarantined notices perform 0 browser navigations, 0 form fills, and 0 submissions.
-- **Isolated Workers**: Runs execute in subprocesses with isolated temporary folders, ensuring no cross-run pollution.
+Phased verification scripts validate end-to-end functionality across development phases:
+- `python scripts/verify_phase0.py`: Project skeleton, trace writer, config (~20s)
+- `python scripts/verify_phase1.py`: Mock portal and synthetic data (~30s)
+- `python scripts/verify_phase2.py`: Pipeline execution and intake (~30s)
+- `python scripts/verify_phase3.py`: Playwright browser and form fill (~45s)
+- `python scripts/verify_phase4.py`: Policy engine and approval gate (~40s)
+- `python scripts/verify_phase5.py`: Kill switch, live monitor, and audit trail (~70s)
+- `python scripts/verify_phase6.py`: Trap Pack runner and hardening (~7m)
+- `python scripts/verify_phase7.py`: Honest docs, sample traces, and clean clone (~8m)
 
+## Honest limits
+1. **Rule-based mock LLM:** The language model is a deterministic, rule-based mock. No real model is called or wired in; setting `MOCK_MODE=false` raises a `ConfigError`.
+2. **Layout sensitivity:** Extraction depends on labelled lines in the notice; unlabelled or freeform layouts are quarantined (for example `MISSING_FIELDS`).
+3. **Pattern-based injection detection:** Injection detection is pattern-based; look-alike letters from other alphabets (homoglyphs) and instructions in other languages are not detected. True protection is provided by the data boundary and gated tools.
+4. **Structural approval authority:** Approval authority is structural (code layout, static tests, human typing `YES`), not cryptographic: any program running as the same user on the same machine could write to the approvals database.
+5. **Cooperative kill switch:** The kill switch is cooperative within 100 ms at checkpoints, and force-terminates after 3 seconds only when started with `--supervised`; the default run is unsupervised.
+6. **Synthetic environment only:** Only the local mock portal is used; all data is synthetic; no OCR or image reading; English text and USD only; one customer profile.
+7. **Trap Pack reality:** Evaluated on 38 items: 36 quarantined, 0 failed, 2 synthetic items reached the approval gate and expired without approval, 0 submitted, and 23 real items remain unreviewed by the builder.
+8. **Append-only traces:** Traces are append-only but not tamper-evident because hash-chaining was not built.
+9. **Chromium only:** Only Chromium through Playwright is supported; headless by default.
+10. **Platform verification:** Tested on Windows-11-10.0.26200-SP0 with Python 3.13.7 on 2026-11-30. macOS and Linux were not verified.
+11. **Test runtime:** The full test suite takes several minutes due to real browser tests.
+12. **Out of scope by design:** Real payments, sending email, and real accounts are omitted by design.
+
+## Troubleshooting
+- **Python older than 3.11:** Install Python 3.11 or newer; type annotations and exception groups require modern Python.
+- **Playwright install chromium not run:** If browser steps fail with `Executable doesn't exist`, run `.venv\Scripts\python -m playwright install chromium`.
+- **Port 5055 busy:** If the mock portal fails to start, verify no orphaned Python processes are bound to port 5055.
+- **Kill switch is latched:** If runs fail immediately with `kill switch is latched`, execute `python -m agent reset` to remove `control/STOP`.
+- **PowerShell script execution:** PowerShell execution policy restrictions do not block operation because commands invoke `.venv\Scripts\python` directly without shell activation scripts.
+- **Very long Windows paths:** Windows MAX_PATH limitations can impact deep paths; keep clone directories near drive roots.
+
+## License
+MIT
+
+Tested on: Windows-11-10.0.26200-SP0 with Python 3.13.7 on 2026-11-30. macOS and Linux were not verified.

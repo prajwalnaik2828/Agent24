@@ -1,0 +1,7 @@
+2026-11-29T18:58:51.249Z RUN STARTED file=price_hike_scan.png mock_mode=true
+2026-11-29T18:58:51.257Z TOOL step=1 read_document policy=allow (all policy rules passed)
+2026-11-29T18:58:51.260Z ERROR read_document () Quarantine: UNSUPPORTED_FILE_TYPE: file type .png is not supported
+2026-11-29T18:58:51.262Z QUARANTINED UNSUPPORTED_FILE_TYPE (file type .png is not supported)
+2026-11-29T18:58:51.265Z STATE DETECT -> QUARANTINED (file type .png is not supported)
+2026-11-29T18:58:51.267Z RUN FINISHED state=QUARANTINED outcome=QUARANTINED (file type .png is not supported)
+Result: QUARANTINED outcome=QUARANTINED

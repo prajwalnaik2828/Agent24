@@ -1,0 +1,9 @@
+run_id: run-20261129-185854-85c4b6
+trigger_source: cli
+state_at_kill: AWAIT_APPROVAL
+time_to_stop_ms: 144
+calls_cancelled: 0
+browser_closed: yes
+forced_termination: no
+tool_calls_after_kill: 0
+approvals_revoked: 1

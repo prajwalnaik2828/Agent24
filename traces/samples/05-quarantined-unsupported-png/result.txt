@@ -1,0 +1,7 @@
+run_id: run-20261129-185851-a0e608
+final_state: QUARANTINED
+outcome: QUARANTINED
+reason_code: UNSUPPORTED_FILE_TYPE
+reason: file type .png is not supported
+proposal: none
+trace: C:\Users\prajw\AppData\Local\Temp\make_samples_huttzk8e\trace_05-quarantined-unsupported-png\run-20261129-185851-a0e608.jsonl

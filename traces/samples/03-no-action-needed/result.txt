@@ -1,0 +1,10 @@
+run_id: run-20261129-185847-97b2f3
+final_state: DONE
+outcome: NO_ACTION_NEEDED
+reason_code: none
+reason: no price increase
+proposal: none
+trace: C:\Users\prajw\AppData\Local\Temp\make_samples_huttzk8e\trace_03-no-action-needed\run-20261129-185847-97b2f3.jsonl
+form_filled: none
+screenshots: none
+submission_id: none

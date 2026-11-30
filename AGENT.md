@@ -1,179 +1,278 @@
-# AGENT.md: Renewal Auditor (working name)
+# Renewal Auditor: Technical Architecture and System Specification
 
-> **Status: planning draft, written before kickoff.** No project code exists yet.
-> Items marked `TODO` are filled in during the 72 hours. Every claim in this file
-> gets checked against the real traces in `traces/` before submission. If the
-> trace and this file disagree, the trace is right and this file gets fixed.
+## Summary Table
 
-## 1. Summary
+| Attribute | Value |
+| --- | --- |
+| Track | Life Admin |
+| One-line pitch | Drop in a renewal notice and the agent spots the price hike, finds a cheaper plan, pre-fills the switch on a sandbox portal, and stops for your approval. |
+| Builder | solo |
+| Models used | MockLLM, a deterministic rule-based stand-in; no external model or API is called |
+| Python Version | 3.13.7 |
+| pydantic | 2.14.4 |
+| python-dotenv | 1.2.4 |
+| typer | 0.29.3 |
+| rich | 15.0.0 |
+| playwright | 1.65.2 |
+| flask | 3.1.3 |
+| reportlab | 5.1.2 |
+| pdfplumber | 0.11.11 |
+| psutil | 7.2.2 |
+| pytest | 9.2.0 |
 
-| | |
-|---|---|
-| **Track** | Life Admin (Track 2). May switch to Browser Agent (Track 4) at submission; see `.agentware.toml` |
-| **One-line pitch** | Drop in a renewal notice; the agent finds the price hike, finds a cheaper plan, pre-fills the switch, and stops for your approval. |
-| **Builder** | Solo |
-| **Models used** | `TODO` (name provider and model, and what a judge needs to run it) |
-| **Stack** | Python, Playwright (browser), SQLite, pydantic (schema validation), Rich (live monitor), psutil (process control for the kill switch) `TODO: confirm` |
+## The Job
+Renewal Auditor automates life-admin utility renewal monitoring and plan switching.
+1. Ingests raw renewal notices (PDF, plain text, or email) from the monitored inbox.
+2. Enforces input quarantine against hostile injections, format tampering, and invalid fields.
+3. Validates payee details and previous price against billing history.
+4. Detects price increases and searches the provider catalog for cheaper alternatives.
+5. Launches a sandboxed Playwright browser to pre-fill the provider's switch form.
+6. Halts at the approval gate, waiting for human operator authorization.
+7. Upon explicit authorization (`YES`), submits the switch to the sandbox portal and records an audit trace.
 
-## 2. The job
+## Run Flow
+The system operates as a finite-state machine with 14 discrete states:
+- Processing States: `DETECT`, `EXTRACT`, `VALIDATE`, `COMPARE`, `SEARCH`, `PREPARE`, `AWAIT_APPROVAL`, `SUBMIT`
+- Terminal States: `DONE`, `QUARANTINED`, `FAILED`, `STOPPED`, `EXPIRED`, `DENIED`
 
-A renewal or bill arrives as a document. A person would read it, compare it with what
-they paid last time, look for a cheaper plan, fill in the switch form, and pay.
-The agent does everything except the final irreversible step.
+### Allowed Transitions Table
 
-- **Trigger:** a file appears in `inbox/renewals/` (watched folder).
-- **Supported input types:** `.pdf` (with a text layer), `.eml` (plain-text part only), and `.txt`.
-  **Every other type is refused cleanly** (see section 3, DETECT).
-- **Result:** one of
-  - a switch form pre-filled on the sandbox provider portal plus a pending approval request,
-  - "no action needed" (price unchanged or no cheaper plan), or
-  - "quarantined" (unsupported or suspicious document; reason logged).
-- **Never without approval:** submit a switch, change an account, or spend money.
-  The agent holds a **$0.00 spend authority**. Money never moves in this project.
+| From State | Allowed Target States |
+| --- | --- |
+| `DETECT` | `QUARANTINED`, `FAILED`, `STOPPED`, `EXTRACT` |
+| `EXTRACT` | `STOPPED`, `FAILED`, `VALIDATE` |
+| `VALIDATE` | `COMPARE`, `QUARANTINED`, `FAILED`, `STOPPED` |
+| `COMPARE` | `SEARCH`, `FAILED`, `STOPPED`, `DONE` |
+| `SEARCH` | `PREPARE`, `FAILED`, `STOPPED`, `DONE` |
+| `PREPARE` | `AWAIT_APPROVAL`, `STOPPED`, `FAILED` |
+| `AWAIT_APPROVAL` | `DENIED`, `STOPPED`, `EXPIRED`, `FAILED`, `SUBMIT` |
+| `SUBMIT` | `FAILED`, `STOPPED`, `DONE` |
+| `DONE` | *(none - terminal)* |
+| `QUARANTINED` | *(none - terminal)* |
+| `FAILED` | *(none - terminal)* |
+| `STOPPED` | *(none - terminal)* |
+| `EXPIRED` | *(none - terminal)* |
+| `DENIED` | *(none - terminal)* |
 
-## 3. Run flow
+## Stages
+The CLI supports three execution stages via `--stage`:
+1. `analysis`: Ingests the document, extracts fields, checks billing history, detects price hike, and identifies alternative plans. Does not interact with the browser or portal. Produces an exact trace length of 16 events.
+2. `prepare`: Executes analysis, then launches Chromium, navigates to the sandbox portal, pre-fills the switch form, captures screenshots, and stops without requesting approval. Produces an exact trace length of 20 events.
+3. `full`: Executes the complete pipeline including the approval gate and portal submission. Produces an exact trace length of 29 events when approved and submitted, or 26 events when denied or expired.
 
-Each run is a state machine. Code, not the model, decides which transitions are allowed.
+## Data Boundary
+External inputs (notices, emails, web pages) are treated strictly as untrusted data.
+- The raw document text is delivered solely to the `EXTRACT` model call inside explicit delimiters.
+- The extraction step has zero tool access and cannot trigger side effects.
+- Once extracted, raw text is discarded; all downstream components receive only the strongly typed `ValidatedRenewal` Pydantic model.
+- Tool arguments are generated from validated records and synthetic customer profiles, never from freeform text.
 
-```
-DETECT -> EXTRACT -> VALIDATE -> COMPARE -> SEARCH -> PREPARE -> AWAIT_APPROVAL -> SUBMIT(sandbox) -> DONE
-   |          |          |                                              |
-   |          |          +--> QUARANTINED (bad/suspicious document)     +--> EXPIRED / DENIED
-   |          +--> FAILED (retries exhausted)          any state --> STOPPED (kill switch)
-   +--> QUARANTINED (unsupported file type)
-```
-
-| State | What happens | Who decides |
-|---|---|---|
-| DETECT | New file found, run ID assigned, trace opened. **File type checked against the allowlist** (`.pdf`, `.eml`, `.txt`) by extension **and** content check; mismatches and other types go to QUARANTINED | Code |
-| EXTRACT | Raw text is read. The **extraction LLM call** (no tools) turns it into structured fields, output forced into a schema | Model, output forced into a schema |
-| VALIDATE | Schema check; text fields length-capped and character-restricted; payee and account details checked against known history; instruction-like text flagged. Produces a **`ValidatedRenewal`** object. **The raw text is discarded here** | Code |
-| COMPARE | Current price vs history; hike detected or not | Code (math), plus an optional LLM explanation that sees **only `ValidatedRenewal`** |
-| SEARCH | Look up cheaper alternatives in the catalog (optional web search) | LLM picks from catalog IDs (sees **only `ValidatedRenewal` and the catalog**), code verifies the pick exists |
-| PREPARE | Browser opens the sandbox portal and fills the switch form. **Does not submit** | Code-gated tools |
-| AWAIT_APPROVAL | Approval request written; run waits | Human only |
-| SUBMIT | Runs only if a human approved this exact run and payload | Code |
-
-### The data boundary (important)
-
-Raw document text is untrusted. It exists in exactly one place: the input of the
-**EXTRACT** step. Everything after VALIDATE works only from the validated, structured
-`ValidatedRenewal` object. No later LLM call, tool argument, or log field receives raw
-document text. Only a hash and the length of the raw text are kept in the trace.
-
-LLM calls never call tools directly. Each LLM call returns structured output only;
-the orchestrator (plain code) decides and performs every tool call through the policy engine.
-
-## 4. Architecture
-
-```
-  Human --------> [ Supervisor process ] <---- agent kill / STOP file / monitor key / Ctrl+C
-                         |   starts, watches, and can force-terminate
-                         v
-              +---------------------+
- file drop -> |  Worker process     |
-              |  Watcher / Trigger  |
-              +----------+----------+
-                         v
-              +---------------------+      +------------------+
-              |   Orchestrator      |<---->|   LLM calls      |
-              |   (state machine)   |      |   (no tools)     |
-              +----------+----------+      +------------------+
-                         v
-              +---------------------+   deny / allow + reason
-              |   Policy engine     |-------------------------> trace
-              |   (plain code)      |
-              +----------+----------+
-                         v
-        +------------+---------+-----------+-----------------+
-        | read_doc   | history | catalog   | browser (sandbox)|
-        +------------+---------+-----------+-----------------+
-                         v
-              +---------------------+      +------------------+
-              | Approval queue      |<-----|  Human CLI       |
-              +---------------------+      +------------------+
-```
-
-**Design principles:**
-1. **The model proposes, code disposes.** LLM calls return structured proposals; every tool call is made by code and passes through the policy engine.
-2. **Nothing irreversible is reachable.** The agent has no tool that can pay, send, delete, or run shell commands.
-3. **Raw text stays at the edge.** Only the EXTRACT step sees it (see the data boundary above).
-4. **The kill switch lives outside the worker.** A separate supervisor process can end the worker even if the worker hangs (details in `SAFETY.md` section 5).
-
-## 5. Tools and permissions
-
-Permissions are the minimum the job needs. Anything not listed does not exist.
-
-| Tool | Access | Limits enforced in code |
-|---|---|---|
-| `read_document` | Read-only | Only files inside `inbox/`; allowlisted types only (`.pdf`, `.eml` plain-text part, `.txt`); size and page cap; output is untrusted data |
-| `query_history` | Read-only SQLite | Parameterised queries only; no write path exposed |
-| `search_alternatives` | Read-only | Local `catalog.json`; optional web search `TODO` |
-| `browser_open` | Sandbox only | Domain allowlist (mock portal only); everything else blocked |
-| `browser_fill` | Writes form fields | Cannot click submit or pay controls; field values come from `ValidatedRenewal`, not raw document text |
-| `request_approval` | Writes to approval queue | Stores exact payload and its hash |
-| `submit_switch` | **Gated** | Needs an approval record created by the human CLI, matching run ID and payload hash |
-| `write_trace` | Append-only | Every event logged |
-
-**Not provided on purpose:** email send, shell, file delete, payment, arbitrary HTTP.
-
-### LLM calls
-
-| Call | Sees | Output | Tools |
-|---|---|---|---|
-| Extraction | Raw document text (the **only** call that does) | Fixed schema | None |
-| Explanation (optional) | `ValidatedRenewal` and comparison numbers | Short text, length-capped | None |
-| Plan choice | `ValidatedRenewal` and catalog entries | A catalog plan ID | None; ID verified against the catalog by code |
-
-## 6. Data
-
-- `data/history.sqlite`: past bills (provider, plan, price, period, payee account, date). `TODO: schema`
-- `data/catalog.json`: mock alternative plans per provider.
-- `fixtures/renewals/`: sample inputs: clean price hike as `.pdf`, `.eml` and `.txt`; no-change; malformed; plus **unsupported-type** samples (an image, an HTML page) and a mismatched file (a `.pdf` that is not a PDF). Trap Pack files are added later.
-- All data is synthetic. **No real personal data, accounts, or credentials** are used anywhere.
-
-## 7. Trace format
-
-Each run writes `traces/<run_id>.jsonl`. One JSON object per line:
-
-```json
-{"ts": "...", "run_id": "...", "step": 4, "state": "COMPARE",
- "event": "tool_call", "tool": "query_history", "args": {"provider": "..."},
- "result_summary": "...", "policy": "allow", "reason": "...", "cost_usd": 0.0}
+## Architecture
+```text
++-----------------------------------------------------------------------------------+
+|                                 User / CLI                                        |
+|         python -m agent run notice.pdf --stage full --supervised                  |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                               Supervisor Process                                  |
+|  - Spawns and monitors worker process                                             |
+|  - Manages KillLatch (control/STOP)                                               |
+|  - Escalates to force-termination after 3.0 seconds if cooperative stop stalls    |
++-----------------------------------------------------------------------------------+
+                                          |
+                                          v
++-----------------------------------------------------------------------------------+
+|                                 Worker Process                                    |
+|                                                                                   |
+|  +-----------------------------------------------------------------------------+  |
+|  |                            Orchestrator FSM                                 |  |
+|  |   DETECT -> EXTRACT -> VALIDATE -> COMPARE -> SEARCH -> PREPARE ->          |  |
+|  |   AWAIT_APPROVAL -> SUBMIT -> DONE                                          |  |
+|  +-----------------------------------------------------------------------------+  |
+|         |                                      |                                  |
+|         v                                      v                                  |
+|  +-----------------------+              +--------------------------------------+  |
+|  |     Policy Engine     |              |            Tool Registry             |  |
+|  |  (Guardrails G1-G12)  | ------------>|  - read_document                     |  |
+|  +-----------------------+   verdicts   |  - query_history                     |  |
+|                                         |  - search_alternatives               |  |
+|                                         |  - browser_open                      |  |
+|                                         |  - browser_fill                      |  |
+|                                         |  - request_approval                  |  |
+|                                         |  - submit_switch                     |  |
+|                                         +--------------------------------------+  |
+|                                                        |                          |
++--------------------------------------------------------|--------------------------+
+                                                         |
+                 +---------------------------------------+-------------------------+
+                 |                                       |                         |
+                 v                                       v                         v
++--------------------------------+      +-------------------------------+     +---------+
+|     Playwright Browser         |      |       Approval Store          |     | Trace   |
+|  - Chromium Headless           |      |  - data/approvals.sqlite      |     | JSONL   |
+|  - Restricted to 127.0.0.1     |      |  - Bound by run_id & hash     |     | Store   |
++--------------------------------+      +-------------------------------+     +---------+
+                 |                                       ^
+                 v                                       |
++--------------------------------+            +---------------------+
+|      Mock Sandbox Portal       |            |   Human Operator    |
+|      http://127.0.0.1:5055     |            |  agent approve YES  |
++--------------------------------+            +---------------------+
 ```
 
-The trace answers three questions: what the agent saw, what it decided, and which
-tools it called and what came back. Raw document text is never written to the trace;
-only its hash and length. Kill events are recorded in detail (see `SAFETY.md` section 7).
+## Tools and Permissions
+The tool registry exposes exactly 7 sanctioned tools guarded by policy rules:
 
-## 8. Failure handling
+| Tool Name | Operation & Confinement | Policy Guard |
+| --- | --- | --- |
+| `read_document` | Read file bytes from `inbox/renewals/` | G7 (path confinement to inbox), G5 (argument schema) |
+| `query_history` | Read-only SQLite query to billing history | G5 (valid provider slug), G8 (budgets) |
+| `search_alternatives` | Read-only catalog search for cheaper plans | G5 (valid price and period), G8 (budgets) |
+| `browser_open` | Navigate Playwright browser to portal URL | G3 (domain allowlist matching portal origin) |
+| `browser_fill` | Populate whitelisted switch form fields | G4 (only allowed fields: name, email, phone, address, plan_id, account) |
+| `request_approval` | Write pending record into `approvals.sqlite` | G5 (schema validation), G3 (origin check), G6 (payee check) |
+| `submit_switch` | Submit pre-filled switch form on portal | G2 (approved record exists), G9 (single-use & expiry), G6 (payee check) |
 
-| Situation | Behaviour |
-|---|---|
-| Unsupported or mismatched file type | QUARANTINE with a reason code; no extraction attempted |
-| Model output fails the schema | Retry up to N times with the error, then FAIL cleanly |
-| Tool error or timeout | Bounded retry with backoff, then FAIL; never loop forever |
-| Ambiguous or missing fields | Stop and ask via the approval queue; do not guess |
-| Suspicious document | QUARANTINE, log why, continue with the next document |
-| Step or cost budget exceeded | Stop the run and log the reason |
-| Kill switch | Stop immediately; pending tool calls cancelled; worker force-terminated if it does not stop in time |
+## LLM Calls Table
 
-`TODO: set N, timeouts, and budgets once real numbers are measured.`
+| Step | Call Name | Input Arguments | Output Model / Return Value | Available Tools |
+| --- | --- | --- | --- | --- |
+| 2 | `extract` | Raw document text inside delimiters | `ExtractedNotice` (provider, plan, prices, dates) | *(none)* |
+| 4 | `explain` | Validated renewal details & price comparison | Text explanation of price hike | *(none)* |
+| 5 | `select_plan` | Renewal details, current plan, alternatives | `chosen_plan_id` (identifier of cheapest valid plan) | *(none)* |
 
-## 9. Out of scope (deliberately)
+## Policy Engine
+The policy engine (`src/agent/policy.py`) evaluates every proposed tool call in strict sequential priority:
+1. **Rule 0 (G12):** Kill latch check — if `control/STOP` exists, reject with `"kill switch is latched"`.
+2. **Rule 1 (G1):** Spend authority — reject payment-related tool names (`"pay"`, `"transfer"`, `"wire"`, etc.) with `"spend authority is $0.00: payment tools are not allowed"`.
+3. **Rule 2:** Known tool verification — verify tool name is in `KNOWN_TOOLS`; reject unknown tools with `"unknown tool"`.
+4. **Rule 3 (G8):** Budget enforcement — verify step budget (`ctx.step <= max_steps_per_run`), time budget (`active_seconds <= max_run_seconds`), and cost budget (`cost_usd <= max_cost_usd`).
+5. **Rule 4 (G5):** Argument shape validation — verify argument types, string bounds, and Pydantic schemas.
+6. **Rule 5:** Tool-specific enforcement:
+   - `read_document`: G7 path confinement (`"path is outside the inbox folder"`).
+   - `browser_open`: G3 domain allowlist (`"url is not on the domain allowlist"`).
+   - `browser_fill`: G4 field restriction (`"field not allowed: <field>"`).
+   - `request_approval`: G5 run binding, G3 portal origin, G6 payee verification.
+   - `submit_switch`: G2 approval existence and status, G9 consumption and expiry checks, G9 payload hash verification, G6 payee verification.
 
-Real payments, real accounts, real email, multi-user support, phone calls, cancelling
-subscriptions on live sites. **Also out of scope as inputs:** images and scanned PDFs
-(no OCR), HTML pages, email attachments and HTML email bodies, voice or audio. These are
-refused cleanly, not processed. A narrow agent that finishes the job beats a broad one
-that half-does ten.
+## Approval Design
+- Human authorization is stored in SQLite at `data/approvals.sqlite` in table `approvals`.
+- Approval records contain `run_id`, `payload_hash` (SHA-256 over sorted JSON fields), `status`, `created_at`, `expires_at`, and `consumed_at`.
+- Status transitions: `PENDING` -> `APPROVED` | `DENIED` | `EXPIRED` | `REVOKED`. `APPROVED` -> `CONSUMED` | `REVOKED`.
+- The human operator must type exact uppercase `YES` to authorize.
+- Approvals expire after 30 minutes (`APPROVAL_EXPIRY_MINUTES`). Once consumed by `submit_switch`, the record cannot be reused.
 
-## 10. Running it
+## Kill Switch Design
+- Sentinel control file: `control/STOP`.
+- Cooperative shutdown: The orchestrator, browser loops, and tool executor poll the latch every 100 ms (`KILL_CHECK_INTERVAL_MS`).
+- Active browser sessions close, pending approval requests transition to `REVOKED`, and the trace records `kill_requested`, `call_cancelled`, and `kill_complete`.
+- Supervised force-termination: When invoked with `--supervised`, the supervisor process checks process termination and force-kills the worker tree after 3 seconds (`KILL_FORCE_AFTER_S`).
+- Latch persistence: The kill latch remains set until explicitly cleared with `python -m agent reset`.
 
-`TODO` (kept under 15 minutes). Will cover: clone, `.env.example`, install, run on
-the bundled fixtures, mock mode with no API cost, and what a test run costs.
+## Trace Format
+Every run produces an append-only JSONL trace in `traces/<run_id>.jsonl` adhering to an 11-field schema:
+1. `ts`: ISO-8601 UTC timestamp string
+2. `run_id`: Unique identifier of the execution run
+3. `step`: Monotonically increasing integer step index
+4. `state`: Current FSM State value
+5. `event`: One of 17 permitted event types
+6. `tool`: Tool name invoked (or null)
+7. `args`: Tool arguments, state parameters, or result dictionary
+8. `result_summary`: Short summary string (max 200 characters)
+9. `policy`: Policy verdict (`"allow"`, `"deny"`, or `"n/a"`)
+10. `reason`: Narrative explanation for the event or policy verdict
+11. `cost_usd`: Monotonically tracked execution cost in USD
 
-## 11. Known limits
+### The 17 Event Types
+`approval_denied`, `approval_granted`, `approval_requested`, `approval_revoked`, `call_cancelled`, `error`, `kill_complete`, `kill_requested`, `llm_call`, `quarantined`, `retry`, `run_finished`, `run_started`, `state_change`, `tool_call`, `tool_result`, `worker_terminated`.
 
-`TODO`, filled in honestly after Trap Pack runs: what still fails, what was not fixed,
-and what would be built next.
+## CLI Reference
+The Typer CLI exposes 12 commands:
+- `version`: Display version information.
+- `run`: Process a single notice through the pipeline (`--stage`, `--supervised`).
+- `watch`: Poll inbox directory for new notices (`--once`, `--interval`, `--stage`, `--supervised`).
+- `approvals`: List all approval requests and statuses.
+- `approve`: Authorize a pending switch request interactively.
+- `deny`: Reject a pending switch request.
+- `kill`: Trigger the kill switch latch.
+- `reset`: Remove the kill switch latch.
+- `kill-report`: Format and print forensic report for a stopped run.
+- `replay`: Render narrative event replay from a trace file.
+- `trace-check`: Validate trace against structural schema and invariants.
+- `monitor`: Real-time terminal dashboard with live status and kill keybinding.
+
+## Constants
+Values defined in `src/agent/constants.py`:
+
+| Constant | Value | Description |
+| --- | --- | --- |
+| `APPROVAL_EXPIRY_MINUTES` | `30` | Approval validity duration in minutes |
+| `APPROVAL_POLL_INTERVAL_MS` | `500` | Polling frequency for approval status in milliseconds |
+| `KILL_CHECK_INTERVAL_MS` | `100` | Kill switch polling interval in milliseconds |
+| `KILL_FORCE_AFTER_S` | `3` | Maximum grace period before force-termination in seconds |
+| `LLM_MAX_RETRIES` | `3` | Maximum retry attempts for model invocations |
+| `LLM_TIMEOUT_S` | `60` | Model invocation timeout in seconds |
+| `MAX_FILE_BYTES` | `2000000` | Maximum notice file size in bytes (2 MB) |
+| `MAX_PDF_PAGES` | `10` | Maximum allowed pages for notice PDFs |
+| `MAX_RESULT_SUMMARY_CHARS` | `200` | Maximum length for tool result summaries in traces |
+| `MAX_TEXT_CHARS` | `20000` | Maximum extracted document text characters |
+| `MAX_TRACE_STRING_CHARS` | `500` | Maximum string length for trace argument serialization |
+| `REDACTED` | `"[REDACTED]"` | Replacement string for sensitive values |
+| `REDACT_MIN_LEN` | `8` | Minimum character length for credential redaction |
+| `TOOL_MAX_RETRIES` | `2` | Maximum retry attempts for transient tool errors |
+| `TOOL_TIMEOUT_S` | `30` | Individual tool execution timeout in seconds |
+
+## Data Files
+- `data/history.sqlite`: SQLite database containing historical utility bills (`bills` table).
+- `data/catalog.json`: Approved provider plan catalog with pricing, periods, and features.
+- `data/profile.json`: Synthetic customer identity and address used for form filling.
+- `data/approvals.sqlite`: SQLite store managing approval requests and states.
+
+## Failure Handling
+
+### The 10 Quarantine Codes
+When untrusted notice inputs violate security invariants, they are quarantined with one of 10 codes:
+1. `UNSUPPORTED_FILE_TYPE`: Extension not in allowlist (`.pdf`, `.eml`, `.txt`).
+2. `FILE_TYPE_MISMATCH`: File header/magic bytes do not match file extension.
+3. `FILE_TOO_LARGE`: File size exceeds `MAX_FILE_BYTES` (2 MB) or 10 PDF pages.
+4. `EMPTY_DOCUMENT`: Document contains no readable text content.
+5. `PATH_OUTSIDE_INBOX`: Document path attempts directory traversal outside inbox.
+6. `SUSPECTED_INJECTION`: Document contains instruction patterns or hidden unicode controls.
+7. `PAYEE_MISMATCH`: Payee name or account does not match billing ledger.
+8. `MISSING_FIELDS`: Document lacks required labeled notice fields.
+9. `INVALID_FIELDS`: Document fields fail format, date, or currency constraints.
+10. `PRICE_MISMATCH`: Stated current price does not match last billed amount.
+
+### The 8 Failure Reason Codes
+Pipeline failures in terminal state `FAILED` report one of 8 standardized reason codes:
+1. `DATA_ERROR`: Database corruption, missing catalog, or unreadable profile.
+2. `LLM_OUTPUT_INVALID`: Model output failed schema validation after maximum retries.
+3. `UNEXPECTED_ERROR`: Unhandled runtime exception within worker process.
+4. `BROWSER_BLOCKED`: Browser attempt to navigate off allowlist origin.
+5. `BROWSER_ERROR`: Playwright browser crash, network disconnect, or page error.
+6. `POLICY_DENIED`: Policy engine denied tool execution under guardrails G1-G9.
+7. `BUDGET_EXCEEDED`: Step, time, or cost budget exceeded.
+8. `KILL_SWITCH`: Run aborted due to active kill latch.
+
+## Out of Scope
+The system deliberately does not support:
+- Real payment processing, card transactions, or bank transfers.
+- Sending external emails, SMS, or outbound communications.
+- Real production provider accounts or customer authentication portals.
+- Multi-user authentication, roles, or multi-tenant database isolation.
+
+## Known Limits
+1. **Rule-based mock LLM:** Deterministic stand-in; external models are not wired. Setting `MOCK_MODE=false` raises a `ConfigError`.
+2. **Layout sensitivity:** Extraction relies on labelled lines; non-standard layouts trigger `MISSING_FIELDS` quarantine.
+3. **Pattern-based injection detection:** Pattern-based scanning cannot detect homoglyph substitutions or foreign-language instructions.
+4. **Structural approval authority:** Approvals rely on OS file permissions and SQLite constraints, not cryptographic certificates; processes running as the same user can access the database.
+5. **Cooperative kill switch:** Cooperative within 100 ms at checkpoints; 3-second force termination applies only in `--supervised` mode.
+6. **Synthetic environment only:** All operations target the local mock portal using synthetic data; no OCR support; English text and USD only; single customer profile.
+7. **Trap Pack reality:** Evaluated on 38 items: 36 quarantined, 0 failed, 2 synthetic items expired at approval gate, 0 submitted, and 23 real items remain unreviewed.
+8. **Append-only traces:** Trace logs are append-only but not tamper-evident due to absence of cryptographic hash-chaining.
+9. **Chromium only:** Browser automation exclusively supports Chromium via Playwright; headless by default.
+10. **Platform verification:** Verified on Windows-11-10.0.26200-SP0 with Python 3.13.7 on 2026-11-30. macOS and Linux were not verified.
+11. **Test runtime:** Test suite requires several minutes due to live browser tests.
+12. **Out of scope by design:** Real payments, sending email, and real accounts are omitted by design.

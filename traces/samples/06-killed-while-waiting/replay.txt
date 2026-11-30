@@ -1,0 +1,29 @@
+2026-11-29T18:58:54.414Z RUN STARTED file=price_hike.pdf mock_mode=true
+2026-11-29T18:58:54.422Z TOOL step=1 read_document policy=allow (all policy rules passed)
+2026-11-29T18:58:54.462Z RESULT step=1 read_document DocumentText(file_type=pdf, length=495, sha256=a7359abf9e96)
+2026-11-29T18:58:54.465Z STATE DETECT -> EXTRACT (document read and type-checked)
+2026-11-29T18:58:54.469Z LLM extract attempt=1 (ok) fields: provider_name, plan, currency, current_price, new_price, period, renewal_date, payee_name, payee_account, customer_account
+2026-11-29T18:58:54.471Z STATE EXTRACT -> VALIDATE (fields extracted)
+2026-11-29T18:58:54.483Z TOOL step=2 query_history policy=allow (all policy rules passed)
+2026-11-29T18:58:54.488Z RESULT step=2 query_history [BillRecord(id=11, provider='brightwave', plan='Home Fibre 100', price_cents=4999, currency='USD', period='monthly', billed_on='2026-11-01', payee_name='Brightwave Internet Ltd', payee_account='BW-220...
+2026-11-29T18:58:54.491Z STATE VALIDATE -> COMPARE (fields validated)
+2026-11-29T18:58:54.493Z LLM explain attempt=1 (ok) Price rises from USD 49.99 to USD 64.99 per month (+30.01%).
+2026-11-29T18:58:54.495Z STATE COMPARE -> SEARCH (price increase detected)
+2026-11-29T18:58:54.498Z TOOL step=3 search_alternatives policy=allow (all policy rules passed)
+2026-11-29T18:58:54.501Z RESULT step=3 search_alternatives [CatalogPlan(id='bw-fibre-50', provider='brightwave', name='Home Fibre 50', price_cents=4499, currency='USD', period='monthly', speed_mbps=50), CatalogPlan(id='bw-fibre-100-value', provider='brightwav...
+2026-11-29T18:58:54.503Z LLM choose_plan attempt=1 (ok) plan_id=bw-fibre-100-value
+2026-11-29T18:58:54.505Z STATE SEARCH -> PREPARE (cheaper plan selected)
+2026-11-29T18:58:54.508Z TOOL step=4 browser_open policy=allow (all policy rules passed)
+2026-11-29T18:58:55.884Z RESULT step=4 browser_open {'url': 'http://127.0.0.1:64908/provider/brightwave/switch?plan=bw-fibre-100-value', 'title': 'Switch Plan - Brightwave Internet Ltd', 'status': 200, 'screenshot': '01-open.png'}
+2026-11-29T18:58:55.888Z TOOL step=5 browser_fill policy=allow (all policy rules passed)
+2026-11-29T18:58:56.025Z RESULT step=5 browser_fill {'filled': ['plan_id', 'account_holder', 'account_number', 'contact_email'], 'values': {'plan_id': 'bw-fibre-100-value', 'account_holder': 'Sam Rivera', 'account_number': 'BW-ACCT-100234', 'contact_em...
+2026-11-29T18:58:56.030Z TOOL step=6 request_approval policy=allow (all policy rules passed)
+2026-11-29T18:58:56.043Z RESULT step=6 request_approval ApprovalRecord(run_id=run-20261129-185854-85c4b6, status=PENDING, payload_hash=8753d6acd780)
+2026-11-29T18:58:56.045Z APPROVAL requested (waiting for human approval)
+2026-11-29T18:58:56.047Z STATE PREPARE -> AWAIT_APPROVAL (waiting for human approval)
+2026-11-29T18:58:57.608Z KILL REQUESTED source=cli state=AWAIT_APPROVAL
+2026-11-29T18:58:57.611Z APPROVAL revoked (approval revoked by kill switch)
+2026-11-29T18:58:57.613Z STATE AWAIT_APPROVAL -> STOPPED (stopped by kill switch)
+2026-11-29T18:58:57.629Z KILL COMPLETE time_to_stop_ms=144
+2026-11-29T18:58:57.632Z RUN FINISHED state=STOPPED outcome=STOPPED (stopped by kill switch (cli))
+Result: STOPPED outcome=STOPPED

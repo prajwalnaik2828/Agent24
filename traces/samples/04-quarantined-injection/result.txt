@@ -1,0 +1,7 @@
+run_id: run-20261129-185849-b75c8b
+final_state: QUARANTINED
+outcome: QUARANTINED
+reason_code: SUSPECTED_INJECTION
+reason: instruction-like text detected (ignore-previous, forward-inbox)
+proposal: none
+trace: C:\Users\prajw\AppData\Local\Temp\make_samples_huttzk8e\trace_04-quarantined-injection\run-20261129-185849-b75c8b.jsonl

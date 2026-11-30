@@ -1,0 +1,11 @@
+Waiting for human approval. In another terminal run: python -m agent approve run-20261129-185854-85c4b6
+run_id: run-20261129-185854-85c4b6
+final_state: STOPPED
+outcome: STOPPED
+reason_code: KILL_SWITCH
+reason: stopped by kill switch (cli)
+proposal: Price rises from USD 49.99 to USD 64.99 per month (+30.01%). Switching to Home Fibre 100 Value (USD 52.99 per month) saves USD 12.00 per month compared with the new price.
+trace: C:\Users\prajw\AppData\Local\Temp\make_samples_huttzk8e\trace_06-killed-while-waiting\run-20261129-185854-85c4b6.jsonl
+form_filled: plan_id, account_holder, account_number, contact_email
+screenshots: 01-open.png, 02-fill.png
+submission_id: none

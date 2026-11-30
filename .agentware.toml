@@ -1,0 +1,4 @@
+name = "Renewal Auditor"
+track = "Life Admin"
+pitch = "Drop in a renewal notice and the agent spots the price hike, finds a cheaper plan, pre-fills the switch on a sandbox portal, and stops for your approval."
+license = "MIT"
